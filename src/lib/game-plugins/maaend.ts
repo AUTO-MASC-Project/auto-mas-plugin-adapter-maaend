@@ -67,13 +67,21 @@ export function maaEndTaskChoices(raw: string, name: string) {
 export function updateMaaEndTask(raw: string, input: Input) {
   const { config, controller, tasks, revision } = nativeTasks(raw, input.instance)
   if (input.taskEnabled !== 'on' && input.taskEnabled !== 'off') throw new Error('请选择 MaaEnd 任务的新状态')
-  const choice = typeof input.task === 'string' && /^([a-f0-9]{64}):(\d{1,4})$/u.exec(input.task)
-  if (!choice || choice[1] !== revision) throw new Error('MaaEnd 原生任务已变化，请刷新后保存')
-  const entry = tasks[Number(choice[2])]
-  if (!entry) throw new Error('所选 MaaEnd 原生任务不存在')
+  const selected = input.taskSelections ?? (input.task === undefined ? [] : [input.task])
+  if (!Array.isArray(selected) || !selected.length) throw new Error('请选择要修改的 MaaEnd 任务')
+  if (selected.length > tasks.length || new Set(selected).size !== selected.length) throw new Error('请选择不同的任务')
+  const entries = selected.map(value => {
+    const choice = typeof value === 'string' && /^([a-f0-9]{64}):(0|[1-9]\d{0,3})$/u.exec(value)
+    if (!choice || choice[1] !== revision) throw new Error('MaaEnd 原生任务已变化，请刷新后保存')
+    const entry = tasks[Number(choice[2])]
+    if (!entry) throw new Error('所选 MaaEnd 原生任务不存在')
+    return entry
+  })
   const enabled = input.taskEnabled === 'on'
-  entry.task.enabled = enabled
-  if (controller) entry.task.enabledByController = { ...object(entry.task.enabledByController), [controller]: enabled }
+  for (const { task } of entries) {
+    task.enabled = enabled
+    if (controller) task.enabledByController = { ...object(task.enabledByController), [controller]: enabled }
+  }
   return JSON.stringify(config, null, 2) + '\n'
 }
 
@@ -189,7 +197,8 @@ export const maaend: AdapterSpec = {
     initial: { instance: (script.adapterConfig as Input | undefined)?.instance }, submitLabel: '保存原生任务状态',
     fields: [
       { key: 'instance', label: '要编辑的 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId', required: true },
-      { key: 'task', label: '实例中的任务', kind: 'select', source: 'maaend.native.tasks', sourceBy: 'instance', sourceInputs: ['scriptId'], required: true },
+      { key: 'taskSelections', label: '实例中的任务', kind: 'multiselect', ordered: false,
+        source: 'maaend.native.tasks', sourceBy: 'instance', sourceInputs: ['scriptId'], required: true },
       { key: 'taskEnabled', label: '当前控制器的任务状态', kind: 'select', required: true,
         options: [{ value: 'on', label: '启用' }, { value: 'off', label: '停用' }] },
       { key: 'confirmed', label: '确认修改此原生实例', kind: 'boolean', hint: '使用该实例的账号下次运行时会采用此设置。' },
