@@ -1,0 +1,71 @@
+import { join } from 'node:path'
+import type { Input } from '@auto-mas/plugin-sdk/server/ui'
+import { taskToggles, toggleKey } from './constants.ts'
+
+const record = (value: unknown): Input | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Input : undefined
+const oneOf = (value: unknown, allowed: string[]) => typeof value === 'string' && allowed.includes(value) ? value : undefined
+const integer = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : undefined
+
+function put(output: Input, key: string, value: unknown) { if (value !== undefined) output[key] = value }
+
+/**
+ * Original MaaEndConfig / MaaEndUserConfig to this adapter's fields. Only values with a direct counterpart are returned:
+ * accounts, passwords, notification channels and the Mirror 酱 CDK stay with the host or are not migrated.
+ * A plan reference (SanityMode, AutoEssenceMode) cannot be mapped because plan ids do not carry over; those fall back to the fixed settings.
+ */
+export function maaEndFromLegacy(legacy: { type: string; config: Input }, scope: 'script' | 'account'): Input {
+  const data = legacy.config
+  const output: Input = {}
+  if (scope === 'script') {
+    const info = record(data.Info) ?? {}
+    const game = record(data.Game) ?? {}
+    const run = record(data.Run) ?? {}
+    if (typeof info.Path === 'string' && info.Path.trim() && !/[\u0000-\u001f]/u.test(info.Path)) output.command = join(info.Path.trim(), 'MaaEnd.exe')
+    if (typeof game.CloseOnFinish === 'boolean') output.closeMode = game.CloseOnFinish ? 'close' : 'keep'
+    put(output, 'setResolution', typeof game.SetResolution === 'boolean' ? game.SetResolution : undefined)
+    put(output, 'autoHdr', oneOf(game.AutoHDR, ['Unchanged', 'Disable', 'Enable']))
+    put(output, 'restoreResolution', oneOf(game.RestoreResolution, ['Off', '1920x1080', '2560x1440', '3840x2160', 'Custom']))
+    put(output, 'restoreWidth', integer(game.RestoreResolutionWidth, 1, 16384))
+    put(output, 'restoreHeight', integer(game.RestoreResolutionHeight, 1, 16384))
+    put(output, 'restoreDisplayType', oneOf(game.RestoreDisplayType, ['Window', 'Fullscreen']))
+    put(output, 'restoreAutoHdr', oneOf(game.RestoreAutoHDR, ['Unchanged', 'Disable', 'Enable']))
+    put(output, 'saveLogBundle', typeof run.IfSaveLogBundle === 'boolean' ? run.IfSaveLogBundle : undefined)
+    if (typeof run.LogBundlePath === 'string' && run.LogBundlePath.trim() && !/[\u0000-\u001f]/u.test(run.LogBundlePath)) output.logBundlePath = run.LogBundlePath.trim()
+    return output
+  }
+  const info = record(data.Info) ?? {}
+  const task = record(data.Task) ?? {}
+  const notify = record(data.Notify) ?? {}
+  // A shared or independent account was written by the original; a native one kept MaaEnd's own settings.
+  output.quickConfig = info.Base === 'native' ? false : info.IfQuickConfig !== false
+  put(output, 'sanityStrategy', oneOf(info.SanityStrategy, ['MAS', 'Native', 'Inventory']))
+  for (const { name } of taskToggles) {
+    const value = task[`If${name}`] ?? (name === 'ProtocolSpace' ? task.IfSanity : undefined)
+    if (typeof value === 'boolean') output[toggleKey(name)] = value
+  }
+  put(output, 'sanityTaskType', oneOf(task.SanityTaskType, ['OperatorProgression', 'WeaponProgression', 'CrisisDrills']))
+  put(output, 'operatorProgression', oneOf(task.OperatorProgression, ['OperatorEXP', 'Promotions', 'T-Creds', 'SkillUp']))
+  put(output, 'weaponProgression', oneOf(task.WeaponProgression, ['WeaponEXP', 'WeaponTune']))
+  if (typeof task.CrisisDrills === 'string' && /^[\w-]{1,80}$/u.test(task.CrisisDrills)) output.crisisDrills = task.CrisisDrills
+  put(output, 'rewardsSet', oneOf(task.RewardsSetOption, ['RewardsSetA', 'RewardsSetB']))
+  if (typeof task.SupplyPlanLimits === 'string' && task.SupplyPlanLimits.trim().startsWith('{')) output.inventoryLimits = task.SupplyPlanLimits
+  if (typeof task.ProtocolSpaceObtainModeClaim === 'string' && /^\w{1,80}$/u.test(task.ProtocolSpaceObtainModeClaim)) output.obtainClaim = task.ProtocolSpaceObtainModeClaim
+  put(output, 'essenceMenu', oneOf(task.AutoEssenceMenu, ['Random', 'Location', 'Target']))
+  if (typeof task.AutoEssenceSpecifiedLocation === 'string' && task.AutoEssenceSpecifiedLocation.trim()) output.essenceLocation = task.AutoEssenceSpecifiedLocation.trim()
+  if (Array.isArray(task.AutoEssenceTargetWeapons)) output.essenceWeapons = task.AutoEssenceTargetWeapons.filter((item): item is string => typeof item === 'string')
+  put(output, 'collectMode', oneOf(task.AutoCollectMode, ['Distributed', 'Concentrated']))
+  for (const [from, to] of [['AutoCollectRoutes', 'collectRoutes'], ['AutoCollectCommonRoutes', 'collectCommonRoutes']] as const) {
+    const value = task[from]
+    if (Array.isArray(value)) output[to] = value.filter((item): item is string => typeof item === 'string')
+  }
+  put(output, 'deliveryCommission', oneOf(task.SeizeDeliveryJobsCommissionSource, ['Unlimited', 'WulingCity', 'TestArea']))
+  if (typeof task.SeizeDeliveryJobsReward === 'number' && task.SeizeDeliveryJobsReward >= 0 && task.SeizeDeliveryJobsReward <= 9999) output.deliveryReward = task.SeizeDeliveryJobsReward
+  try {
+    const once = typeof task.DailyOnceTasks === 'string' ? JSON.parse(task.DailyOnceTasks) as unknown : task.DailyOnceTasks
+    if (Array.isArray(once)) output.dailyOnce = once.filter((item): item is string => typeof item === 'string' && taskToggles.some(toggle => toggle.name === item))
+  } catch { /* an unreadable list keeps the default */ }
+  put(output, 'notifyInventory', typeof notify.IfSendInventory === 'boolean' ? notify.IfSendInventory : undefined)
+  put(output, 'notifyStatistics', typeof notify.IfSendStatistic === 'boolean' ? notify.IfSendStatistic : undefined)
+  put(output, 'pushLogMode', oneOf(notify.PushLogMode, ['关闭', '逐条', '汇总']))
+  return output
+}

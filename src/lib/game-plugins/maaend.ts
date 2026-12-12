@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '../../shared/game-plugins/native-config.ts'
+import { gameScriptFields, quickAccountFields, noticeAccountFields, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
+import { planComponents } from '../maaend/plans.ts'
+import { maaEndFromLegacy } from '../maaend/legacy.ts'
+import { loadResources } from '../maaend/resources.ts'
+import { overlayConfig } from '../maaend/overlay.ts'
+import { maaEndReport } from '../maaend/report.ts'
+import { applyOverlay, bundleFailedFor, completedToday, noteBundle, recordCompleted, recoverOverlays, runtime, saveLogBundle } from '../maaend/runtime.ts'
 
 export const maaEndProgram = (input: Input) => prepareExecutable(input, 'MaaEnd.exe', ['maaend.exe'])
 
@@ -184,8 +192,10 @@ export function maaEndObservation(): NativeObservation {
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
   description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。',
-  scriptFields: [executableField('MaaEnd.exe'), { key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'command', required: true }],
-  accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }],
+  scriptFields: [executableField('MaaEnd.exe'), { key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'command', required: true }, ...gameScriptFields],
+  accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],
+  runDefaults: { attempts: 3, idleMinutes: 10 },
+  fromLegacy: maaEndFromLegacy,
   detailComponents: script => [{
     type: 'table', title: 'MaaEnd 原生任务计划', query: 'maaend.native.plan', queryInput: { scriptId: script.id },
     fixed: { scriptId: script.id }, initial: { instance: (script.adapterConfig as Input | undefined)?.instance }, submitLabel: '查看实例计划',
@@ -203,16 +213,55 @@ export const maaend: AdapterSpec = {
         options: [{ value: 'on', label: '启用' }, { value: 'off', label: '停用' }] },
       { key: 'confirmed', label: '确认修改此原生实例', kind: 'boolean', hint: '使用该实例的账号下次运行时会采用此设置。' },
     ],
-  }, ...nativeConfigurationComponents('maaend', script)],
+  }, ...planComponents, ...nativeConfigurationComponents('maaend', script)],
   prepare: async input => {
     const launch = await maaEndLaunch(input, {})
-    return { command: launch.command, installRoot: launch.cwd, instance: launch.instance }
+    validateGameSettings(gameSettings(input))
+    return { ...input, command: launch.command, installRoot: launch.cwd, instance: launch.instance }
   },
-  async validateRun(script) { await maaEndLaunch(script.adapterConfig as Input, script.accountConfig as Input ?? {}) },
+  async validateAccount(_script, config) { validateAccountSettings(accountSettings(config)) },
+  async validateRun(script) {
+    await maaEndLaunch(script.adapterConfig as Input, script.accountConfig as Input ?? {})
+    validateGameSettings(gameSettings(script.adapterConfig as Input))
+    validateAccountSettings(accountSettings(script.accountConfig as Input))
+  },
   async run(script, options) {
-    const launch = await maaEndLaunch(script.adapterConfig as Input, script.accountConfig as Input ?? {})
+    const config = script.adapterConfig as Input ?? {}
+    const account = script.accountConfig as Input ?? {}
+    const launch = await maaEndLaunch(config, account)
     await assertWindowsProgramIdle(launch.command, options.signal)
-    const files = { directory: join(launch.cwd, 'debug'), filenames: /^\d{4}-\d{2}-\d{2}-[1-9]\d*\.log$/u }
-    await runObservedProcess({ ...script, ...launch }, options, files, maaEndObservation(), true)
+    const game = gameSettings(config)
+    const settings = accountSettings(account)
+    validateGameSettings(game)
+    validateAccountSettings(settings)
+    const now = new Date()
+    const root = launch.cwd
+    const file = join(root, 'config', 'mxu-MaaEnd.json')
+    const resources = await loadResources(root)
+    const owner = script.accountId ?? script.id
+    await recoverOverlays(line => options.log(line))
+    const raw = await readFile(file, 'utf8')
+    const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, now, done: completedToday(owner, now), bundleFailed: bundleFailedFor(root) })
+    const report = maaEndReport({
+      taskNames: resources?.taskNames(), inventoryTasks: new Set(['ProtocolSpace']), colorMatchFailed: resources?.colorMatchFailed(),
+      inventory: settings.notifyInventory, statistics: settings.notifyStatistics, pushLogMode: settings.pushLogMode, notes: overlay.notes, task: options.task,
+    })
+    for (const note of overlay.notes) options.log(`运行前调整：${note}`)
+    const restore = overlay.changed ? await applyOverlay(file, raw, overlay.text) : undefined
+    const files = { directory: join(root, 'debug'), filenames: /^\d{4}-\d{2}-\d{2}-[1-9]\d*\.log$/u }
+    let failure: unknown
+    try { await runObservedProcess({ ...script, ...launch }, options, files, report.observation, true) }
+    catch (error) { failure = error ?? new Error('MaaEnd 运行失败') }
+    finally { await restore?.() }
+    if (!failure) recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), now)
+    if (failure && game.saveLogBundle && !options.signal.aborted) {
+      try {
+        const name = await saveLogBundle(root, game.logBundlePath || join(runtime.dataDir ?? root, 'debug', 'maaend'), now)
+        noteBundle(root, true)
+        if (name) options.log(`已保存失败日志包：${name}`)
+      } catch (error) { noteBundle(root, false); options.log(`保存日志包失败：${error instanceof Error ? error.message : String(error)}`) }
+    }
+    if (!options.signal.aborted || !failure) options.result?.(report.result(failure))
+    if (failure) throw failure
   },
 }
