@@ -6,7 +6,7 @@ import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '../../shared/game-plugins/native-config.ts'
-import { gameScriptFields, quickAccountFields, noticeAccountFields, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
+import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
 import { planComponents } from '../maaend/plans.ts'
 import { maaEndFromLegacy } from '../maaend/legacy.ts'
 import { loadResources } from '../maaend/resources.ts'
@@ -193,7 +193,9 @@ export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
   description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。',
   scriptFields: [executableField('MaaEnd.exe'), { key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'command', required: true }, ...gameScriptFields],
+  scriptSections,
   accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],
+  accountSections,
   runDefaults: { attempts: 3, idleMinutes: 10 },
   fromLegacy: maaEndFromLegacy,
   detailComponents: script => [{
