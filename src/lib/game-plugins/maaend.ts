@@ -200,18 +200,24 @@ async function maaEndIdle(files: string[]): Promise<true | string> {
 
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
-  description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。',
+  description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。选择模拟器时 MASC 只负责启动并占用该设备，MaaEnd 仍按实例自己的设备设置连接，两者须指向同一设备；选择桌面游戏时游戏由 MaaEnd 按自身配置的路径启动，游戏配置应指向同一个游戏，仅用于互斥和结束后的关闭。',
   scriptFields: [executableField('MaaEnd.exe'), { key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'command', required: true }, ...gameScriptFields],
   scriptSections,
   accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],
   accountSections,
   runDefaults: { attempts: 3, idleMinutes: 10 },
   isolation: { mode: 'managed', idle: maaEndIdle },
+  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }] },
   exceptions: [{
     kind: 'isolation.tool-state',
     summary: '开启「失败时保存日志包」后，运行期间临时打开 MaaEnd 的「启动时清理日志」，MaaEnd 启动时会清掉此前的日志；上次打包失败时改为关闭，保留未保存的日志。运行结束后该开关恢复原值。',
     reason: '与原版 AUTO-MAS 一致：每次尝试的日志包只应包含这一轮的日志，MaaEnd 只提供启动时整体清理日志的开关。',
     scope: ['mxu-MaaEnd.json#settings.autoClearLogsOnLaunch'],
+  }, {
+    kind: 'target.self-launch',
+    summary: 'PC 版游戏由 MaaEnd 的「启动游戏」前置任务按 MaaEnd 自己配置的路径启动，所选游戏配置只用于互斥和关闭',
+    reason: 'MaaEnd 的 LaunchGamePC 前置任务在启动时设置区服、HDR 和分辨率并绑定窗口，宿主直接启动会绕过这些设置',
+    scope: ['pc'],
   }],
   fromLegacy: maaEndFromLegacy,
   detailComponents: script => [{
