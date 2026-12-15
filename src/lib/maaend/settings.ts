@@ -50,8 +50,8 @@ export const gameScriptFields: Field[] = [
   ]),
   ...grouped(restoreSection, [
     select('restoreResolution', '关闭游戏时恢复分辨率', resolutions, { hint: '需要“游戏关闭方式”选择“结束后关闭游戏”。' }),
-    { key: 'restoreWidth', label: '自定义恢复宽度', kind: 'number', default: 1920, visibleWhen: { key: 'restoreResolution', equals: 'Custom' } },
-    { key: 'restoreHeight', label: '自定义恢复高度', kind: 'number', default: 1080, visibleWhen: { key: 'restoreResolution', equals: 'Custom' } },
+    { key: 'restoreWidth', label: '自定义恢复宽度', kind: 'number', default: 1920, min: 1, max: 16384, step: 1, visibleWhen: { key: 'restoreResolution', equals: 'Custom' } },
+    { key: 'restoreHeight', label: '自定义恢复高度', kind: 'number', default: 1080, min: 1, max: 16384, step: 1, visibleWhen: { key: 'restoreResolution', equals: 'Custom' } },
     select('restoreDisplayType', '恢复的显示模式', displayTypes),
     select('restoreAutoHdr', '关闭游戏时的自动 HDR', hdrModes),
   ]),
@@ -61,7 +61,7 @@ export const gameScriptFields: Field[] = [
   ]),
 ]
 
-const gated = (field: Field): Field => ({ visibleWhen: quickConfigGate, ...field })
+const gated = (field: Field): Field => ({ ...field, visibleWhen: field.visibleWhen ? { and: [quickConfigGate, field.visibleWhen] } : quickConfigGate })
 
 export const quickAccountFields: Field[] = [
   ...grouped(quickSection, [
@@ -79,7 +79,7 @@ export const quickAccountFields: Field[] = [
     select('weaponProgression', '武器养成任务', weaponProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'WeaponProgression' } }),
     sourced('crisisDrills', '危境预演任务', 'maaend.opt.crisis', { visibleWhen: { key: 'sanityTaskType', equals: 'CrisisDrills' }, default: 'AdvancedProgression1' }),
     select('rewardsSet', '奖励组', rewardsSets, { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' } }),
-    { key: 'inventoryLimits', label: '库存目标（JSON）', kind: 'textarea', default: JSON.stringify(inventoryDefaults, null, 2), visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' },
+    { key: 'inventoryLimits', label: '库存目标（JSON）', kind: 'json', default: JSON.stringify(inventoryDefaults, null, 2), visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' },
       hint: '键为 MaaEnd 声明的 SupplyPlanLimit_*，值为目标数量文本；缺省的材料使用默认值，至少一项大于 0。' },
     sourced('obtainClaim', '库存任务领取方式', 'maaend.opt.claim', { visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' }, default: 'ObtainScaling2' }),
   ]),
@@ -94,7 +94,7 @@ export const quickAccountFields: Field[] = [
     gated({ key: 'collectRoutes', label: '自动采集区域资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.rare', sourceBy: 'scriptId' }),
     gated({ key: 'collectCommonRoutes', label: '自动采集通用资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.common', sourceBy: 'scriptId' }),
     gated(select('deliveryCommission', '抢委托送货接收点', commissionSources)),
-    gated({ key: 'deliveryReward', label: '抢委托送货最低接取价格（万）', kind: 'number', default: 15.9 }),
+    gated({ key: 'deliveryReward', label: '抢委托送货最低接取价格（万）', kind: 'number', default: 15.9, min: 0, max: 9999 }),
   ]),
   ...grouped(quickSection, [
     gated({ key: 'dailyOnce', label: '每日只做一次的任务', kind: 'multiselect', options: taskToggles.map(task => ({ value: task.name, label: task.label })),

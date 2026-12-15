@@ -164,9 +164,9 @@ export const planComponents: Component[] = [
     { key: 'rotateDays', label: '轮换天数' }, { key: 'today', label: '今天的安排' }, { key: 'slots', label: '已设置的日子' }] },
   { type: 'form', title: '新建或修改计划表', action: 'maaend.plan.save', submitLabel: '保存计划表', result: true, fields: [
     planField({ label: '要修改的计划表（留空新建）' }),
-    { key: 'name', label: '名称' },
+    { key: 'name', label: '名称', maxLength: 80 },
     { key: 'mode', label: '模式', kind: 'select', options: Object.entries(modeLabels).map(([value, label]) => ({ value, label })), default: 'ALL' },
-    { key: 'rotateDays', label: '轮换天数（多天轮换时使用）', kind: 'number', default: 7 },
+    { key: 'rotateDays', label: '轮换天数（多天轮换时使用）', kind: 'number', default: 7, min: 1, max: 31, step: 1 },
   ] },
   { type: 'form', title: '设置计划日内容', action: 'maaend.plan.slot', submitLabel: '保存这一天', result: true, fields: [
     planField({ required: true }),
@@ -174,7 +174,7 @@ export const planComponents: Component[] = [
     { key: 'SanityTaskType', label: '任务类型', kind: 'select', options: sanityTaskTypes, default: 'OperatorProgression' },
     { key: 'OperatorProgression', label: '干员养成任务', kind: 'select', options: operatorProgressions, default: 'OperatorEXP', visibleWhen: { key: 'SanityTaskType', equals: 'OperatorProgression' } },
     { key: 'WeaponProgression', label: '武器养成任务', kind: 'select', options: weaponProgressions, default: 'WeaponEXP', visibleWhen: { key: 'SanityTaskType', equals: 'WeaponProgression' } },
-    { key: 'CrisisDrills', label: '危境预演任务标识', default: 'AdvancedProgression1', visibleWhen: { key: 'SanityTaskType', equals: 'CrisisDrills' }, hint: '例如 AdvancedProgression1 至 AdvancedProgression5，以所装 MaaEnd 声明为准。' },
+    { key: 'CrisisDrills', label: '危境预演任务标识', default: 'AdvancedProgression1', maxLength: 80, pattern: '\\s*[\\w-]+\\s*', patternHint: '只能包含字母、数字、下划线和连字符', visibleWhen: { key: 'SanityTaskType', equals: 'CrisisDrills' }, hint: '例如 AdvancedProgression1 至 AdvancedProgression5，以所装 MaaEnd 声明为准。' },
     { key: 'RewardsSetOption', label: '奖励组', kind: 'select', options: rewardsSets, default: 'RewardsSetA' },
     { key: 'AutoEssenceMenu', label: '基质刷取模式', kind: 'select', options: [{ value: 'Location', label: '指定地点' }, { value: 'Target', label: '目标武器' }, { value: 'Random', label: '随机' }], default: 'Location', visibleWhen: { key: 'SanityTaskType', equals: 'Essence' } },
     { key: 'AutoEssenceSpecifiedLocation', label: '基质刷取地点标识', visibleWhen: { key: 'AutoEssenceMenu', equals: 'Location' } },
