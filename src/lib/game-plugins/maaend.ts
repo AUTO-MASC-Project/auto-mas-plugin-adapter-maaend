@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
@@ -12,7 +12,7 @@ import { maaEndFromLegacy } from '../maaend/legacy.ts'
 import { loadResources } from '../maaend/resources.ts'
 import { overlayConfig } from '../maaend/overlay.ts'
 import { maaEndReport } from '../maaend/report.ts'
-import { applyOverlay, bundleFailedFor, completedToday, noteBundle, recordCompleted, recoverOverlays, runtime, saveLogBundle } from '../maaend/runtime.ts'
+import { bundleFailedFor, completedToday, noteBundle, recordCompleted, runtime, saveLogBundle } from '../maaend/runtime.ts'
 
 export const maaEndProgram = (input: Input) => prepareExecutable(input, 'MaaEnd.exe', ['maaend.exe'])
 
@@ -189,6 +189,15 @@ export function maaEndObservation(): NativeObservation {
   }
 }
 
+/** Changes left by a crashed run are undone only while no MaaEnd of that installation is running. */
+async function maaEndIdle(files: string[]): Promise<true | string> {
+  for (const root of new Set(files.map(file => dirname(dirname(file))))) {
+    try { await assertWindowsProgramIdle(join(root, 'MaaEnd.exe'), AbortSignal.timeout(10_000)) }
+    catch (error) { return error instanceof Error ? error.message : String(error) }
+  }
+  return true
+}
+
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
   description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。',
@@ -197,6 +206,13 @@ export const maaend: AdapterSpec = {
   accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],
   accountSections,
   runDefaults: { attempts: 3, idleMinutes: 10 },
+  isolation: { mode: 'managed', idle: maaEndIdle },
+  exceptions: [{
+    kind: 'isolation.tool-state',
+    summary: '开启「失败时保存日志包」后，运行期间临时打开 MaaEnd 的「启动时清理日志」，MaaEnd 启动时会清掉此前的日志；上次打包失败时改为关闭，保留未保存的日志。运行结束后该开关恢复原值。',
+    reason: '与原版 AUTO-MAS 一致：每次尝试的日志包只应包含这一轮的日志，MaaEnd 只提供启动时整体清理日志的开关。',
+    scope: ['mxu-MaaEnd.json#settings.autoClearLogsOnLaunch'],
+  }],
   fromLegacy: maaEndFromLegacy,
   detailComponents: script => [{
     type: 'table', title: 'MaaEnd 原生任务计划', query: 'maaend.native.plan', queryInput: { scriptId: script.id },
@@ -228,6 +244,8 @@ export const maaend: AdapterSpec = {
     validateAccountSettings(accountSettings(script.accountConfig as Input))
   },
   async run(script, options) {
+    const managed = options.files
+    if (!managed) throw new Error('宿主未提供托管文件会话，无法写入 MaaEnd 实例配置，请更新 AUTO-MASC')
     const config = script.adapterConfig as Input ?? {}
     const account = script.accountConfig as Input ?? {}
     const launch = await maaEndLaunch(config, account)
@@ -241,7 +259,6 @@ export const maaend: AdapterSpec = {
     const file = join(root, 'config', 'mxu-MaaEnd.json')
     const resources = await loadResources(root)
     const owner = script.accountId ?? script.id
-    await recoverOverlays(line => options.log(line))
     const raw = await readFile(file, 'utf8')
     const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, now, done: completedToday(owner, now), bundleFailed: bundleFailedFor(root) })
     const report = maaEndReport({
@@ -249,12 +266,13 @@ export const maaend: AdapterSpec = {
       inventory: settings.notifyInventory, statistics: settings.notifyStatistics, pushLogMode: settings.pushLogMode, notes: overlay.notes, task: options.task,
     })
     for (const note of overlay.notes) options.log(`运行前调整：${note}`)
-    const restore = overlay.changed ? await applyOverlay(file, raw, overlay.text) : undefined
+    if (overlay.leaves.length) await managed.patch(file, overlay.leaves)
     const files = { directory: join(root, 'debug'), filenames: /^\d{4}-\d{2}-\d{2}-[1-9]\d*\.log$/u }
     let failure: unknown
     try { await runObservedProcess({ ...script, ...launch }, options, files, report.observation, true) }
     catch (error) { failure = error ?? new Error('MaaEnd 运行失败') }
-    finally { await restore?.() }
+    // Restore before the log bundle, as before; the host's own restore afterwards only reports the same result.
+    finally { await managed.restore() }
     if (!failure) recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), now)
     if (failure && game.saveLogBundle && !options.signal.aborted) {
       try {

@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { dayKey, taskToggles } from './constants.ts'
@@ -9,58 +8,6 @@ import type { PlanStore } from './plans.ts'
 
 /** Shared state the plugin entry hands over once the host services are ready. */
 export const runtime: { dataDir?: string; store?: PlanStore } = {}
-
-/* ---------- Instance file overlay, with a journal so a crash cannot leave the overlay behind ---------- */
-
-type Journal = { path: string; original: string; written: string }
-
-const journalName = (path: string) => `${createHash('sha256').update(path.toLowerCase()).digest('hex').slice(0, 24)}.json`
-const journalDirectory = () => {
-  if (!runtime.dataDir) throw new Error('MaaEnd 插件尚未就绪')
-  return join(runtime.dataDir, 'maaend-overlay')
-}
-
-async function atomicWrite(path: string, text: string) {
-  JSON.parse(text.replace(/^﻿/u, ''))
-  const temporary = `${path}.masc.tmp`
-  await writeFile(temporary, text, 'utf8')
-  try { await rename(temporary, path) } catch (error) { await unlink(temporary).catch(() => {}); throw error }
-}
-
-async function settle(entry: Journal) {
-  const current = await readFile(entry.path, 'utf8').catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
-  if (current === undefined || current === entry.original) return
-  await atomicWrite(entry.path, entry.original)
-}
-
-/** Puts back the instance file of a run that died before it could clean up. */
-export async function recoverOverlays(log: (line: string) => void = () => {}) {
-  if (!runtime.dataDir) return
-  const directory = journalDirectory()
-  for (const name of (await readdir(directory).catch(() => [] as string[])).filter(item => item.endsWith('.json'))) {
-    try {
-      await settle(JSON.parse(await readFile(join(directory, name), 'utf8')) as Journal)
-      await unlink(join(directory, name))
-      log('已还原上次中断运行遗留的 MaaEnd 实例配置')
-    } catch (error) { log(`还原遗留的 MaaEnd 实例配置失败：${(error as Error).message}`) }
-  }
-}
-
-/** Writes the overlay and returns the way back. The original text is kept in the journal until it is restored. */
-export async function applyOverlay(path: string, original: string, overlay: string) {
-  await recoverOverlays()
-  const directory = journalDirectory()
-  await mkdir(directory, { recursive: true })
-  const entry: Journal = { path, original, written: overlay }
-  const file = join(directory, journalName(path))
-  await writeFile(file, JSON.stringify(entry), 'utf8')
-  try { await atomicWrite(path, overlay) }
-  catch (error) { await unlink(file).catch(() => {}); throw error }
-  return async () => {
-    await settle(entry)
-    await unlink(file).catch(() => {})
-  }
-}
 
 /* ---------- Tasks that only run once a day ---------- */
 

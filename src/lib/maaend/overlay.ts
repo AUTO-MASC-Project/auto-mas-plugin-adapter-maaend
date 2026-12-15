@@ -1,3 +1,4 @@
+import type { KeyPath } from '@auto-mas/plugin-sdk/server/adapters'
 import {
   closeTask, collectTask, deliveryTask, launchPretask, pretaskPrefix, rewardsSetCases, stagesWithRewardsSet, inventoryDefaults, ordinal, taskToggles,
 } from './constants.ts'
@@ -19,7 +20,8 @@ export type OverlayContext = {
   /** A previous log bundle could not be saved, so keep the old logs instead of clearing them on launch. */
   bundleFailed?: boolean
 }
-export type OverlayResult = { text: string; changed: boolean; notes: string[]; enabled: string[]; disabled: string[]; dailyOnce: ReadonlySet<string> }
+/** `leaves` are the managed keys of the instance file and their values for this run. */
+export type OverlayResult = { leaves: [KeyPath, unknown][]; notes: string[]; enabled: string[]; disabled: string[]; dailyOnce: ReadonlySet<string> }
 
 const object = (value: unknown): Json | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : undefined
 const sanityTasks = ['ProtocolSpace', 'AutoEssence']
@@ -286,32 +288,34 @@ function applyGame(tasks: Task[], ctx: OverlayContext, controller: string, notes
   }
 }
 
-/** Rewrites one MXU instance for a single run. The caller keeps the original text and restores it afterwards. */
+/** Works out which keys of one MXU instance file this run overrides. The host restores them after the run. */
 export function overlayConfig(raw: string, ctx: OverlayContext): OverlayResult {
   const { game, account } = ctx
-  const none = { text: raw, changed: false, notes: [], enabled: [], disabled: [], dailyOnce: new Set<string>() }
+  const none = { leaves: [], notes: [], enabled: [], disabled: [], dailyOnce: new Set<string>() }
   const wantsGame = game.setResolution || game.autoHdr !== 'Unchanged' || game.closeMode !== 'native' || game.saveLogBundle
   if (!account.quickConfig && !wantsGame) return none
-  const config = object(JSON.parse(raw.replace(/^﻿/u, '')))
-  const instance = Array.isArray(config?.instances) ? config.instances.map(object).find(item => item?.name === ctx.instance) : undefined
+  const config = object(JSON.parse(raw.replace(/^\uFEFF/u, '')))
+  const index = Array.isArray(config?.instances) ? config.instances.findIndex(item => object(item)?.name === ctx.instance) : -1
+  const instance = index >= 0 ? object((config!.instances as unknown[])[index]) : undefined
   if (!config || !instance || !Array.isArray(instance.tasks)) throw new Error('所选 MaaEnd 实例的任务列表无法读取')
-  const before = JSON.stringify(config)
   const tasks = instance.tasks as Task[]
   if (!tasks.every(task => object(task) && typeof task.taskName === 'string')) throw new Error('MaaEnd 原生任务格式无效')
+  const before = JSON.stringify(tasks)
   const controller = typeof instance.controllerName === 'string' ? instance.controllerName : ''
   const originallyEnabled = new Set(tasks.filter(task => task.enabled).map(task => String(task.taskName)))
   const notes: string[] = []
   const dailyOnce = new Set<string>()
   if (account.quickConfig) applyQuick(tasks, ctx, controller, notes, dailyOnce)
   applyGame(tasks, ctx, controller, notes)
+  const leaves: [KeyPath, unknown][] = []
+  if (JSON.stringify(tasks) !== before) leaves.push([['instances', index, 'tasks'], tasks])
   const settings = object(config.settings)
   // The original forces this so a failed attempt's logs hold that attempt only. Restored with the rest after the run.
-  if (game.saveLogBundle && settings) settings.autoClearLogsOnLaunch = !ctx.bundleFailed
+  const autoClear = !ctx.bundleFailed
+  if (game.saveLogBundle && settings && settings.autoClearLogsOnLaunch !== autoClear) leaves.push([['settings', 'autoClearLogsOnLaunch'], autoClear])
   // Task progress is read from the Chinese log lines, as the original does.
-  if (settings?.language === 'system') settings.language = 'zh-CN'
-  const changed = JSON.stringify(config) !== before
-  const text = changed ? JSON.stringify(config, null, 2) + '\n' : raw
+  if (settings?.language === 'system') leaves.push([['settings', 'language'], 'zh-CN'])
   const enabled = tasks.filter(task => task.enabled).map(task => String(task.taskName))
-  return { text, changed, notes,
+  return { leaves, notes,
     enabled, disabled: [...originallyEnabled].filter(name => !enabled.includes(name)), dailyOnce }
 }
