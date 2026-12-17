@@ -13,8 +13,9 @@ const flag = (value: unknown, fallback: boolean) => typeof value === 'boolean' ?
 const pick = (value: unknown, options: Choice[], fallback = options[0].value) => typeof value === 'string' && options.some(item => item.value === value) ? value : fallback
 const stringList = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && !!item) : []
 
-/** Sentinel of the plan fields: use the fixed settings of the account rather than a saved plan. */
-const fixedPlan = { value: 'Fixed', label: '固定（使用账号里的设置）' }
+const essenceModes = [{ value: 'Fixed', label: '固定' }, { value: 'Native', label: '沿用 MaaEnd 实例' }]
+/** Account fields a plan may set per day (docs/contracts/plans.md). */
+const plannable = (field: Field): Field => ({ ...field, plannable: true })
 
 const essenceOrder = [essenceMenus[1], essenceMenus[2], essenceMenus[0]]
 
@@ -38,8 +39,8 @@ export const scriptSections: FormSection[] = [
 
 export const accountSections: FormSection[] = [
   { title: quickSection, description: '开启后运行前改写实例的任务勾选与选项，结束后还原。' },
-  { title: sanitySection, description: '协议空间的刷取策略与计划表。' },
-  { title: essenceSection, description: '基质刷取的计划、模式和目标。' },
+  { title: sanitySection, description: '协议空间的刷取策略。' },
+  { title: essenceSection, description: '基质刷取的模式和目标。' },
   { title: routineSection, description: '自动采集路线和抢委托送货。' },
   { title: noticeSection, description: '随运行结果带回的统计和任务状态。', collapsed: true },
 ]
@@ -74,30 +75,29 @@ export const quickAccountFields: Field[] = [
     ...taskToggles.map(task => gated({ key: toggleKey(task.name), label: `${task.group} · ${task.label}`, kind: 'boolean', default: task.default })),
   ]),
   ...grouped(sanitySection, [
-    gated(select('sanityStrategy', '协议空间策略', sanityStrategies)),
-    { key: 'sanityPlan', label: '协议空间计划表', kind: 'select', options: [fixedPlan], source: 'maaend.plans', default: 'Fixed',
-      visibleWhen: { key: 'sanityStrategy', equals: 'MAS' }, hint: '“固定”使用下方设置；选择计划表则按其当天的安排（以 UTC+4 计日）。' },
-    select('sanityTaskType', '理智任务类型', sanityTaskTypes.filter(item => item.value !== 'Essence'), { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' } }),
-    select('operatorProgression', '干员养成任务', operatorProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'OperatorProgression' } }),
-    select('weaponProgression', '武器养成任务', weaponProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'WeaponProgression' } }),
-    sourced('crisisDrills', '危境预演任务', 'maaend.opt.crisis', { visibleWhen: { key: 'sanityTaskType', equals: 'CrisisDrills' }, default: 'AdvancedProgression1' }),
-    select('rewardsSet', '奖励组', rewardsSets, { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' } }),
-    { key: 'inventoryLimits', label: '库存目标（JSON）', kind: 'json', default: JSON.stringify(inventoryDefaults, null, 2), visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' },
-      hint: '键为 MaaEnd 声明的 SupplyPlanLimit_*，值为目标数量文本；缺省的材料使用默认值，至少一项大于 0。' },
-    sourced('obtainClaim', '库存任务领取方式', 'maaend.opt.claim', { visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' }, default: 'ObtainScaling2' }),
+    gated(plannable(select('sanityStrategy', '协议空间策略', sanityStrategies))),
+    plannable(select('sanityTaskType', '理智任务类型', sanityTaskTypes, { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' },
+      hint: '“当天改刷基质”跳过协议空间，按下方基质刷取的设置刷基质；可在计划表里按天切换。' })),
+    plannable(select('operatorProgression', '干员养成任务', operatorProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'OperatorProgression' } })),
+    plannable(select('weaponProgression', '武器养成任务', weaponProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'WeaponProgression' } })),
+    plannable(sourced('crisisDrills', '危境预演任务', 'maaend.opt.crisis', { visibleWhen: { key: 'sanityTaskType', equals: 'CrisisDrills' }, default: 'AdvancedProgression1' })),
+    plannable(select('rewardsSet', '奖励组', rewardsSets, { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' } })),
+    plannable({ key: 'inventoryLimits', label: '库存目标（JSON）', kind: 'json', default: JSON.stringify(inventoryDefaults, null, 2), visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' },
+      hint: '键为 MaaEnd 声明的 SupplyPlanLimit_*，值为目标数量文本；缺省的材料使用默认值，至少一项大于 0。' }),
+    plannable(sourced('obtainClaim', '库存任务领取方式', 'maaend.opt.claim', { visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' }, default: 'ObtainScaling2' })),
   ]),
   ...grouped(essenceSection, [
-    gated({ key: 'essencePlan', label: '基质刷取配置', kind: 'select', options: [fixedPlan, { value: 'Native', label: '沿用 MaaEnd 实例' }], source: 'maaend.plans', default: 'Fixed', hint: '“固定”使用下方设置，“沿用实例”不改写基质选项，或选择当天为基质的计划表。' }),
-    select('essenceMenu', '基质刷取模式', essenceOrder, { visibleWhen: { key: 'essencePlan', equals: 'Fixed' } }),
-    sourced('essenceLocation', '基质刷取地点', 'maaend.opt.locations', { visibleWhen: { key: 'essenceMenu', equals: 'Location' } }),
-    { key: 'essenceWeapons', label: '基质目标武器', kind: 'multiselect', source: 'maaend.opt.weapons', sourceBy: 'scriptId', visibleWhen: { key: 'essenceMenu', equals: 'Target' } },
+    gated(plannable(select('essenceMode', '基质刷取配置', essenceModes, { hint: '“固定”按下方设置改写基质选项，“沿用实例”不改写。' }))),
+    plannable(select('essenceMenu', '基质刷取模式', essenceOrder, { visibleWhen: { key: 'essenceMode', equals: 'Fixed' } })),
+    plannable(sourced('essenceLocation', '基质刷取地点', 'maaend.opt.locations', { visibleWhen: { key: 'essenceMenu', equals: 'Location' } })),
+    plannable({ key: 'essenceWeapons', label: '基质目标武器', kind: 'multiselect', source: 'maaend.opt.weapons', sourceBy: 'scriptId', visibleWhen: { key: 'essenceMenu', equals: 'Target' } }),
   ]),
   ...grouped(routineSection, [
     gated(select('collectMode', '自动采集路线安排', collectModes)),
-    gated({ key: 'collectRoutes', label: '自动采集区域资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.rare', sourceBy: 'scriptId' }),
-    gated({ key: 'collectCommonRoutes', label: '自动采集通用资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.common', sourceBy: 'scriptId' }),
+    gated(plannable({ key: 'collectRoutes', label: '自动采集区域资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.rare', sourceBy: 'scriptId' })),
+    gated(plannable({ key: 'collectCommonRoutes', label: '自动采集通用资源路线（空为默认）', kind: 'multiselect', source: 'maaend.opt.collect.common', sourceBy: 'scriptId' })),
     gated(select('deliveryCommission', '抢委托送货接收点', commissionSources)),
-    gated({ key: 'deliveryReward', label: '抢委托送货最低接取价格（万）', kind: 'number', default: 15.9, min: 0, max: 9999 }),
+    gated(plannable({ key: 'deliveryReward', label: '抢委托送货最低接取价格（万）', kind: 'number', default: 15.9, min: 0, max: 9999 })),
   ]),
   ...grouped(quickSection, [
     gated({ key: 'dailyOnce', label: '每日只做一次的任务', kind: 'multiselect', options: taskToggles.map(task => ({ value: task.name, label: task.label })),
@@ -129,9 +129,9 @@ export function gameSettings(config: Input | undefined): GameSettings {
 
 export type AccountSettings = {
   quickConfig: boolean; server: string; toggles: Record<string, boolean>
-  sanityStrategy: string; sanityPlan: string; sanityTaskType: string; operatorProgression: string; weaponProgression: string
+  sanityStrategy: string; sanityTaskType: string; operatorProgression: string; weaponProgression: string
   crisisDrills: string; rewardsSet: string; inventoryLimits: string; obtainClaim: string
-  essencePlan: string; essenceMenu: string; essenceLocation: string; essenceWeapons: string[]
+  essenceMode: string; essenceMenu: string; essenceLocation: string; essenceWeapons: string[]
   collectMode: string; collectRoutes?: string[]; collectCommonRoutes?: string[]
   deliveryCommission: string; deliveryReward: number; dailyOnce: string[]
   notifyInventory: boolean; notifyStatistics: boolean; pushLogMode: string
@@ -143,12 +143,12 @@ export function accountSettings(config: Input | undefined): AccountSettings {
   return {
     quickConfig: flag(value.quickConfig, false), server: text(value.server).trim(),
     toggles: Object.fromEntries(taskToggles.map(task => [task.name, flag(value[toggleKey(task.name)], task.default)])),
-    sanityStrategy: pick(value.sanityStrategy, sanityStrategies), sanityPlan: text(value.sanityPlan, 'Fixed') || 'Fixed',
+    sanityStrategy: pick(value.sanityStrategy, sanityStrategies),
     sanityTaskType: pick(value.sanityTaskType, sanityTaskTypes), operatorProgression: pick(value.operatorProgression, operatorProgressions),
     weaponProgression: pick(value.weaponProgression, weaponProgressions), crisisDrills: text(value.crisisDrills, 'AdvancedProgression1') || 'AdvancedProgression1',
     rewardsSet: pick(value.rewardsSet, rewardsSets), inventoryLimits: text(value.inventoryLimits, JSON.stringify(inventoryDefaults)),
     obtainClaim: text(value.obtainClaim, 'ObtainScaling2') || 'ObtainScaling2',
-    essencePlan: text(value.essencePlan, 'Fixed') || 'Fixed', essenceMenu: pick(value.essenceMenu, essenceOrder),
+    essenceMode: pick(value.essenceMode, essenceModes), essenceMenu: pick(value.essenceMenu, essenceOrder),
     essenceLocation: text(value.essenceLocation).trim(), essenceWeapons: stringList(value.essenceWeapons),
     collectMode: pick(value.collectMode, collectModes), collectRoutes: routes(value.collectRoutes), collectCommonRoutes: routes(value.collectCommonRoutes),
     deliveryCommission: pick(value.deliveryCommission, commissionSources),

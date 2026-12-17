@@ -1,4 +1,6 @@
 /** Names and defaults mirrored from the original AUTO-MAS MaaEnd adapter (config/user.py, constants.py). */
+import { serverClock, type GameDay } from '@auto-mas/plugin-sdk/server/game-clock'
+
 
 export type TaskToggle = { name: string; label: string; default: boolean; group: string }
 
@@ -27,7 +29,7 @@ export const toggleKey = (name: string) => `if${name}`
 
 export const sanityTaskTypes = [
   { value: 'OperatorProgression', label: '干员养成' }, { value: 'WeaponProgression', label: '武器养成' },
-  { value: 'CrisisDrills', label: '危境预演' }, { value: 'Essence', label: '基质刷取' },
+  { value: 'CrisisDrills', label: '危境预演' }, { value: 'Essence', label: '当天改刷基质' },
 ]
 export const operatorProgressions = [
   { value: 'OperatorEXP', label: '干员经验' }, { value: 'Promotions', label: '干员进阶' },
@@ -42,7 +44,7 @@ export const crisisDrillFallback = [
 export const rewardsSets = [{ value: 'RewardsSetA', label: '奖励组 A' }, { value: 'RewardsSetB', label: '奖励组 B' }]
 export const essenceMenus = [{ value: 'Random', label: '随机' }, { value: 'Location', label: '指定地点' }, { value: 'Target', label: '目标武器' }]
 export const sanityStrategies = [
-  { value: 'Inventory', label: '库存保持（按库存目标）' }, { value: 'MAS', label: '指定任务（固定或计划表）' }, { value: 'Native', label: '沿用 MaaEnd 实例设置' },
+  { value: 'Inventory', label: '库存保持（按库存目标）' }, { value: 'MAS', label: '指定任务' }, { value: 'Native', label: '沿用 MaaEnd 实例设置' },
 ]
 export const collectModes = [{ value: 'Distributed', label: '分散（三日轮换）' }, { value: 'Concentrated', label: '集中（三日一次）' }]
 export const commissionSources = [{ value: 'Unlimited', label: '不限' }, { value: 'WulingCity', label: '武陵城' }, { value: 'TestArea', label: '测试区' }]
@@ -81,17 +83,8 @@ export const pretaskPrefix = '__MXU_PRETASK__'
 export const launchPretask = 'LaunchGamePC'
 export const closeTask = 'CloseGamePC'
 
-/** MaaEnd counts its in-game day from UTC+4. */
-const utc4 = 4 * 3600_000
-export const gameClock = (now: Date) => new Date(now.getTime() + utc4)
-export const dayKey = (now: Date) => gameClock(now).toISOString().slice(0, 10)
+/** MaaEnd's day changes at 04:00 Beijing time (the original counted days in UTC+4). */
+export const maaEndClock = serverClock('国服', 8, 4)
 
-const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-export const weekdays = [['Monday', '周一'], ['Tuesday', '周二'], ['Wednesday', '周三'], ['Thursday', '周四'], ['Friday', '周五'], ['Saturday', '周六'], ['Sunday', '周日']] as const
-
-/** Python date.toordinal(): 0001-01-01 is 1. */
-export function ordinal(now: Date) {
-  const clock = gameClock(now)
-  return Math.floor(Date.UTC(clock.getUTCFullYear(), clock.getUTCMonth(), clock.getUTCDate()) / 86_400_000) + 719_163
-}
-export const weekdayName = (now: Date) => weekdayNames[gameClock(now).getUTCDay()]
+/** Python's date.toordinal() of the game day, so day-based rotations keep the original's phase. */
+export const pythonOrdinal = (day: GameDay) => day.ordinal + 719_163

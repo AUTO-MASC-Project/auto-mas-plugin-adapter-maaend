@@ -1,8 +1,8 @@
 import type { KeyPath } from '@auto-mas/plugin-sdk/server/adapters'
+import type { GameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import {
-  closeTask, collectTask, deliveryTask, launchPretask, pretaskPrefix, rewardsSetCases, stagesWithRewardsSet, inventoryDefaults, ordinal, taskToggles,
+  closeTask, collectTask, deliveryTask, launchPretask, pretaskPrefix, pythonOrdinal, rewardsSetCases, stagesWithRewardsSet, inventoryDefaults, taskToggles,
 } from './constants.ts'
-import { essenceKey, sanityKey, type PlanKey } from './plans.ts'
 import type { CollectGroup, Resources } from './resources.ts'
 import type { AccountSettings, GameSettings } from './settings.ts'
 
@@ -14,7 +14,8 @@ export type OverlayContext = {
   game: GameSettings
   account: AccountSettings
   resources?: Resources
-  now: Date
+  /** The game day of this run. */
+  day: GameDay
   /** Tasks already finished today that the account wants done once a day. */
   done: ReadonlySet<string>
   /** A previous log bundle could not be saved, so keep the old logs instead of clearing them on launch. */
@@ -47,8 +48,8 @@ function naturalOrder(left: string, right: string) {
 }
 
 /** Which routes run today. Rare and common routes rotate over a three day cycle, as the original does. */
-export function selectCollectRoutes(mode: string, selections: Record<CollectGroup['configKey'], string[] | undefined>, groups: CollectGroup[], now: Date) {
-  const cycle = ordinal(now) % 3
+export function selectCollectRoutes(mode: string, selections: Record<CollectGroup['configKey'], string[] | undefined>, groups: CollectGroup[], day: GameDay) {
+  const cycle = pythonOrdinal(day) % 3
   const chosen = {} as Record<CollectGroup['configKey'], Set<string>>
   for (const key of ['AutoCollectRoutes', 'AutoCollectCommonRoutes'] as const) {
     const members = groups.filter(group => group.configKey === key)
@@ -93,7 +94,7 @@ function writeInventory(task: Task, account: AccountSettings, resources: Resourc
   })
 }
 
-function writeSanity(task: Task, key: PlanKey, account: AccountSettings, resources: Resources | undefined) {
+function writeSanity(task: Task, account: AccountSettings, resources: Resources | undefined) {
   const values = options(task)
   const supports = (option: string) => !resources || resources.optionSupported('ProtocolSpace', option)
   if (supports('ProtocolSpaceMode')) values.ProtocolSpaceMode = select('ByCount')
@@ -103,28 +104,29 @@ function writeSanity(task: Task, key: PlanKey, account: AccountSettings, resourc
   if (claim) delete values.ProtocolSpaceUsePermit
   if (legacy) values.ProtocolSpaceObtainMode = select('ObtainScaling2')
   if (claim) values.ProtocolSpaceObtainModeClaim = select('ObtainScaling2')
-  values.ProtocolSpaceTab = select(key.SanityTaskType)
-  if (key.SanityTaskType === 'CrisisDrills' && resources && !resources.crisisDrills().some(item => item.value === key.CrisisDrills)) {
+  const type = account.sanityTaskType
+  values.ProtocolSpaceTab = select(type)
+  if (type === 'CrisisDrills' && resources && !resources.crisisDrills().some(item => item.value === account.crisisDrills)) {
     throw new Error('当前 MaaEnd 不支持所选高阶培养任务，请更新 MaaEnd 或重新选择')
   }
-  values.OperatorProgression = select(key.OperatorProgression)
-  values.WeaponProgression = select(key.WeaponProgression)
-  values.CrisisDrills = select(key.CrisisDrills)
+  values.OperatorProgression = select(account.operatorProgression)
+  values.WeaponProgression = select(account.weaponProgression)
+  values.CrisisDrills = select(account.crisisDrills)
   if (supports('ProtocolSpaceUseSpMedication') && (!resources || resources.option('ProtocolSpaceUseSpMedication'))) {
     values.ProtocolSpaceUseSpMedication = select(account.toggles.AutoUseSpMedication ? 'UseMedication' : 'EndTask')
   }
-  const detail = key.SanityTaskType === 'OperatorProgression' ? key.OperatorProgression : key.SanityTaskType === 'WeaponProgression' ? key.WeaponProgression : ''
+  const detail = type === 'OperatorProgression' ? account.operatorProgression : type === 'WeaponProgression' ? account.weaponProgression : ''
   const rewards = rewardsSetCases[detail]
-  if (rewards && stagesWithRewardsSet.has(detail)) values[rewards[0]] = select(key.RewardsSetOption === 'RewardsSetB' ? rewards[2] : rewards[1])
+  if (rewards && stagesWithRewardsSet.has(detail)) values[rewards[0]] = select(account.rewardsSet === 'RewardsSetB' ? rewards[2] : rewards[1])
 }
 
-function writeEssence(task: Task, key: PlanKey, account: AccountSettings, resources: Resources | undefined) {
+function writeEssence(task: Task, account: AccountSettings, resources: Resources | undefined) {
   const values = options(task)
   const supports = (option: string) => !resources || resources.optionSupported('AutoEssence', option)
   const hasMenu = !!resources?.option('AutoEssenceMenu')
-  const location = key.AutoEssenceSpecifiedLocation
-  const weapons = key.AutoEssenceTargetWeapons
-  const menu = key.AutoEssenceMenu ?? (weapons.length ? 'Target' : 'Location')
+  const location = account.essenceLocation
+  const weapons = account.essenceWeapons
+  const menu = account.essenceMenu
   const clearTargets = () => { for (const name of Object.keys(values)) if (name.startsWith('AutoEssenceWeapons') || name.startsWith('AutoEssenceWeaponType')) delete values[name] }
   if (hasMenu) {
     values.AutoEssenceMenu = select(menu)
@@ -175,7 +177,7 @@ function placeManaged(tasks: Task[], name: string, id: string, controller: strin
 }
 
 function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, notes: string[], dailyOnce: Set<string>) {
-  const { account, resources, now } = ctx
+  const { account, resources, day } = ctx
   const removed = new Set<string>()
   if (resources && !resources.taskSupported('AutoUseSpMedication')) {
     const kept = tasks.filter(task => task.taskName !== 'AutoUseSpMedication')
@@ -192,13 +194,15 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
   }
 
   const strategy = account.sanityStrategy
-  let sanity: PlanKey | undefined
-  if (account.toggles.ProtocolSpace && strategy === 'MAS') sanity = sanityKey(account, now)
-  const protocolOn = account.toggles.ProtocolSpace && (strategy !== 'MAS' || sanity?.SanityTaskType !== 'Essence')
-  const essence = account.toggles.AutoEssence ? essenceKey(account, now) : null
-  const essenceOn = account.toggles.AutoEssence && (account.essencePlan === 'Native' || essence !== null)
+  // "Essence today" replaces protocol space with an essence run that uses the essence settings, as the original's plan key did.
+  const essenceDay = account.toggles.ProtocolSpace && strategy === 'MAS' && account.sanityTaskType === 'Essence'
+  const protocolOn = account.toggles.ProtocolSpace && !essenceDay
+  const essenceOn = account.toggles.AutoEssence || essenceDay
+  const essenceFixed = account.essenceMode === 'Fixed'
+  // An essence day always runs the essence task; with "沿用 MaaEnd 实例" it keeps the instance's own essence settings.
+  const essenceForced = essenceDay || essenceFixed
   if (protocolOn && strategy !== 'Native') ensureTask(tasks, 'ProtocolSpace', controller)
-  if (essenceOn && essence) ensureTask(tasks, 'AutoEssence', controller)
+  if (essenceOn && essenceForced) ensureTask(tasks, 'AutoEssence', controller)
   const slots = tasks.flatMap((task, index) => sanityTasksSet.has(String(task.taskName)) ? [index] : [])
   const ordered = slots.map(index => tasks[index]).sort((a, b) => Number(a.taskName === 'AutoEssence') - Number(b.taskName === 'AutoEssence'))
   slots.forEach((index, position) => { tasks[index] = ordered[position] })
@@ -208,7 +212,7 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
   if (account.toggles.AutoCollect && tasks.some(task => task.taskName === collectTask)) {
     groups = resources?.collectGroups() ?? []
     if (!groups.length) throw new Error('无法读取 MaaEnd 自动采集路线，请检查安装资源或关闭自动采集')
-    routes = selectCollectRoutes(account.collectMode, { AutoCollectRoutes: account.collectRoutes, AutoCollectCommonRoutes: account.collectCommonRoutes }, groups, now)
+    routes = selectCollectRoutes(account.collectMode, { AutoCollectRoutes: account.collectRoutes, AutoCollectCommonRoutes: account.collectCommonRoutes }, groups, day)
   }
   const selected = new Set([deliveryTask, collectTask, ...account.dailyOnce])
   const configured = new Set<string>()
@@ -218,7 +222,7 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
     if (name.startsWith('__MXU_') || name === closeTask || removed.has(name)) continue
     let enabled = !!task.enabled
     if (sanityTasksSet.has(name)) {
-      const native = name === 'ProtocolSpace' ? strategy === 'Native' : account.essencePlan === 'Native'
+      const native = name === 'ProtocolSpace' ? strategy === 'Native' : !essenceForced
       const wanted = name === 'ProtocolSpace' ? protocolOn : essenceOn
       enabled = wanted && (native ? enabled : !configured.has(name))
       if (enabled) configured.add(name)
@@ -242,8 +246,8 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
     else if (name === 'ProtocolSpace' && strategy === 'Inventory') {
       if (!resources) throw new Error('无法读取 MaaEnd 的 interface.json，不能写入库存计划')
       writeInventory(task, account, resources)
-    } else if (name === 'ProtocolSpace' && strategy === 'MAS' && sanity) writeSanity(task, sanity, account, resources)
-    else if (name === 'AutoEssence' && essence) writeEssence(task, essence, account, resources)
+    } else if (name === 'ProtocolSpace' && strategy === 'MAS') writeSanity(task, account, resources)
+    else if (name === 'AutoEssence' && essenceFixed) writeEssence(task, account, resources)
   }
   return enabledNow
 }

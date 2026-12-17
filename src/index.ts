@@ -3,8 +3,7 @@ import { field, runner, text, ui, type FeatureRuntime } from '@auto-mas/plugin-s
 import { maaEndNativeConfiguration, maaEndNativePlan, maaEndProgram, maaend, updateMaaEndTask } from './lib/game-plugins/maaend.ts'
 import { openNativeEditor } from './shared/game-plugins/native.ts'
 import { registerNativeConfiguration } from '@auto-mas/plugin-sdk/server/native-config'
-import { planActions, planQueries, usePlanStore, type PlanStore } from './lib/maaend/plans.ts'
-import { runtime } from './lib/maaend/runtime.ts'
+import { runtime, type DailyStore } from './lib/maaend/runtime.ts'
 import { store } from '@auto-mas/plugin-sdk/server/features'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
@@ -14,13 +13,10 @@ export default function createFeature({ dataDir }: FeatureRuntime) {
   return adapterFeature(maaend, { apply(ctx) {
     ctx.inject(['mas.storage-core'], scope => {
       scope.effect(() => {
-        const plans = store(scope) as unknown as PlanStore
-        runtime.store = plans
-        usePlanStore(plans)
-        return () => { runtime.store = undefined; usePlanStore(undefined) }
+        runtime.store = store(scope) as unknown as DailyStore
+        return () => { runtime.store = undefined }
       })
     })
-    ctx.inject(['mas.ui'], scope => ui(scope).scope(scope, undefined, planQueries, planActions))
     registerNativeConfiguration(ctx, dataDir, maaend.id, maaEndNativeConfiguration, updateMaaEndTask)
     ctx.inject(['mas.ui', 'mas.scripts'], scope => {
       const scripts = scope.get('mas.scripts') as ScriptManager

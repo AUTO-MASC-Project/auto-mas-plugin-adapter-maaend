@@ -2,26 +2,31 @@ import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { dayKey, taskToggles } from './constants.ts'
+import { taskToggles } from './constants.ts'
 import { requireResources, type Choice, type CollectGroup } from './resources.ts'
-import type { PlanStore } from './plans.ts'
+
+/** The slice of the host database the daily records need. */
+export type DailyStore = {
+  get<T extends { id: string }>(collection: string, id: string): T | undefined
+  put<T extends { id: string }>(collection: string, entry: T): T
+}
 
 /** Shared state the plugin entry hands over once the host services are ready. */
-export const runtime: { dataDir?: string; store?: PlanStore } = {}
+export const runtime: { dataDir?: string; store?: DailyStore } = {}
 
 /* ---------- Tasks that only run once a day ---------- */
 
 const dailyCollection = 'maaend-daily'
 type Daily = { id: string; day: string; tasks: string[] }
 
-export function completedToday(owner: string, now: Date): ReadonlySet<string> {
+/** `day` is the game day ('YYYY-MM-DD') of the run. */
+export function completedToday(owner: string, day: string): ReadonlySet<string> {
   const record = runtime.store?.get<Daily>(dailyCollection, owner)
-  return new Set(record && record.day === dayKey(now) ? record.tasks : [])
+  return new Set(record && record.day === day ? record.tasks : [])
 }
 
-export function recordCompleted(owner: string, names: Iterable<string>, now: Date) {
+export function recordCompleted(owner: string, names: Iterable<string>, day: string) {
   if (!runtime.store) return
-  const day = dayKey(now)
   const record = runtime.store.get<Daily>(dailyCollection, owner)
   const tasks = new Set(record?.day === day ? record.tasks : [])
   for (const name of names) tasks.add(name)

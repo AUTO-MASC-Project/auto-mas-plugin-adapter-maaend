@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
+import { gameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
-import { planComponents, planOptions } from '../maaend/plans.ts'
-import { maaEndFromLegacy } from '../maaend/legacy.ts'
+import { maaEndClock } from '../maaend/constants.ts'
+import { maaEndFromLegacy, maaEndPlanFromLegacy } from '../maaend/legacy.ts'
 import { loadResources } from '../maaend/resources.ts'
 import { overlayConfig } from '../maaend/overlay.ts'
 import { maaEndReport } from '../maaend/report.ts'
@@ -216,7 +217,6 @@ const optionSources: Record<string, OptionSourceSpec> = {
     cache: { key: installRoot, watch: async context => [join(await installRoot(context), 'interface.json')] },
     resolve: async context => resourceOptions(await installRoot(context), name),
   } satisfies OptionSourceSpec])),
-  'maaend.plans': { cache: false, resolve: () => planOptions() },
 }
 
 /** Changes left by a crashed run are undone only while no MaaEnd of that installation is running. */
@@ -255,7 +255,9 @@ export const maaend: AdapterSpec = {
     scope: optionSourceNames,
   }],
   optionSources,
+  gameClock: maaEndClock,
   fromLegacy: maaEndFromLegacy,
+  plans: { fromLegacy: maaEndPlanFromLegacy },
   detailComponents: script => [{
     type: 'table', title: 'MaaEnd 原生任务计划', query: 'maaend.native.plan', queryInput: { scriptId: script.id },
     fixed: { scriptId: script.id }, initial: { instance: (script.adapterConfig as Input | undefined)?.instance }, submitLabel: '查看实例计划',
@@ -273,7 +275,7 @@ export const maaend: AdapterSpec = {
         options: [{ value: 'on', label: '启用' }, { value: 'off', label: '停用' }] },
       { key: 'confirmed', label: '确认修改此原生实例', kind: 'boolean', hint: '使用该实例的账号下次运行时会采用此设置。' },
     ],
-  }, ...planComponents, ...nativeConfigurationComponents('maaend', script)],
+  }, ...nativeConfigurationComponents('maaend', script)],
   prepare: async input => {
     const launch = await maaEndLaunch(input, {})
     validateGameSettings(gameSettings(input))
@@ -297,12 +299,14 @@ export const maaend: AdapterSpec = {
     validateGameSettings(game)
     validateAccountSettings(settings)
     const now = new Date()
+    const day = script.day ?? gameDay(maaEndClock, now)
     const root = launch.cwd
     const file = join(root, 'config', 'mxu-MaaEnd.json')
     const resources = await loadResources(root)
     const owner = script.accountId ?? script.id
     const raw = await readFile(file, 'utf8')
-    const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, now, done: completedToday(owner, now), bundleFailed: bundleFailedFor(root) })
+    const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, day,
+      done: completedToday(owner, day.date), bundleFailed: bundleFailedFor(root) })
     const report = maaEndReport({
       taskNames: resources?.taskNames(), inventoryTasks: new Set(['ProtocolSpace']), colorMatchFailed: resources?.colorMatchFailed(),
       inventory: settings.notifyInventory, statistics: settings.notifyStatistics, pushLogMode: settings.pushLogMode, notes: overlay.notes, task: options.task,
@@ -315,7 +319,7 @@ export const maaend: AdapterSpec = {
     catch (error) { failure = error ?? new Error('MaaEnd 运行失败') }
     // Restore before the log bundle, as before; the host's own restore afterwards only reports the same result.
     finally { await managed.restore() }
-    if (!failure) recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), now)
+    if (!failure) recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), day.date)
     if (failure && game.saveLogBundle && !options.signal.aborted) {
       try {
         const name = await saveLogBundle(root, game.logBundlePath || join(runtime.dataDir ?? root, 'debug', 'maaend'), now)
