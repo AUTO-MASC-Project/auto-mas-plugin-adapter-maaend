@@ -13,6 +13,9 @@ const flag = (value: unknown, fallback: boolean) => typeof value === 'boolean' ?
 const pick = (value: unknown, options: Choice[], fallback = options[0].value) => typeof value === 'string' && options.some(item => item.value === value) ? value : fallback
 const stringList = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && !!item) : []
 
+/** Sentinel of the plan fields: use the fixed settings of the account rather than a saved plan. */
+const fixedPlan = { value: 'Fixed', label: '固定（使用账号里的设置）' }
+
 const essenceOrder = [essenceMenus[1], essenceMenus[2], essenceMenus[0]]
 
 export const quickConfigGate = { key: 'quickConfig', equals: true } as const
@@ -72,7 +75,7 @@ export const quickAccountFields: Field[] = [
   ]),
   ...grouped(sanitySection, [
     gated(select('sanityStrategy', '协议空间策略', sanityStrategies)),
-    { key: 'sanityPlan', label: '协议空间计划表', kind: 'select', source: 'maaend.plans.sanity', default: 'Fixed',
+    { key: 'sanityPlan', label: '协议空间计划表', kind: 'select', options: [fixedPlan], source: 'maaend.plans', default: 'Fixed',
       visibleWhen: { key: 'sanityStrategy', equals: 'MAS' }, hint: '“固定”使用下方设置；选择计划表则按其当天的安排（以 UTC+4 计日）。' },
     select('sanityTaskType', '理智任务类型', sanityTaskTypes.filter(item => item.value !== 'Essence'), { visibleWhen: { key: 'sanityStrategy', equals: 'MAS' } }),
     select('operatorProgression', '干员养成任务', operatorProgressions, { visibleWhen: { key: 'sanityTaskType', equals: 'OperatorProgression' } }),
@@ -84,7 +87,7 @@ export const quickAccountFields: Field[] = [
     sourced('obtainClaim', '库存任务领取方式', 'maaend.opt.claim', { visibleWhen: { key: 'sanityStrategy', equals: 'Inventory' }, default: 'ObtainScaling2' }),
   ]),
   ...grouped(essenceSection, [
-    gated({ key: 'essencePlan', label: '基质刷取配置', kind: 'select', source: 'maaend.plans.essence', default: 'Fixed', hint: '“固定”使用下方设置，“沿用实例”不改写基质选项，或选择当天为基质的计划表。' }),
+    gated({ key: 'essencePlan', label: '基质刷取配置', kind: 'select', options: [fixedPlan, { value: 'Native', label: '沿用 MaaEnd 实例' }], source: 'maaend.plans', default: 'Fixed', hint: '“固定”使用下方设置，“沿用实例”不改写基质选项，或选择当天为基质的计划表。' }),
     select('essenceMenu', '基质刷取模式', essenceOrder, { visibleWhen: { key: 'essencePlan', equals: 'Fixed' } }),
     sourced('essenceLocation', '基质刷取地点', 'maaend.opt.locations', { visibleWhen: { key: 'essenceMenu', equals: 'Location' } }),
     { key: 'essenceWeapons', label: '基质目标武器', kind: 'multiselect', source: 'maaend.opt.weapons', sourceBy: 'scriptId', visibleWhen: { key: 'essenceMenu', equals: 'Target' } },

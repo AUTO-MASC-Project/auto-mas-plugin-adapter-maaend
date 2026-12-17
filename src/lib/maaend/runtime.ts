@@ -3,7 +3,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, unlink } from 'nod
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { dayKey, taskToggles } from './constants.ts'
-import { loadResources, type Choice } from './resources.ts'
+import { requireResources, type Choice, type CollectGroup } from './resources.ts'
 import type { PlanStore } from './plans.ts'
 
 /** Shared state the plugin entry hands over once the host services are ready. */
@@ -107,20 +107,25 @@ export function noteBundle(root: string, ok: boolean) {
 
 /* ---------- Option lists read from the installed MaaEnd ---------- */
 
-const unique = (items: Choice[]) => [...new Map(items.map(item => [item.value, item])).values()]
+type GroupedChoice = Choice & { group?: string }
+const unique = (items: GroupedChoice[]) => [...new Map(items.map(item => [item.value, item])).values()]
 
-export async function resourceOptions(root: string, name: string): Promise<Choice[]> {
-  const resources = await loadResources(root)
-  if (!resources) return []
+/** Names of the MaaEnd specific option lists, each one the option source `maaend.opt.<name>`. */
+export const resourceOptionNames = ['servers', 'crisis', 'claim', 'locations', 'weapons', 'collect.rare', 'collect.common'] as const
+
+/** Weapons and collect routes carry their group (weapon type, collect area) instead of folding it into the label. */
+export async function resourceOptions(root: string, name: typeof resourceOptionNames[number]): Promise<GroupedChoice[]> {
+  const resources = await requireResources(root)
+  const routes = (configKey: CollectGroup['configKey']) => unique(resources.collectGroups().filter(group => group.configKey === configKey)
+    .flatMap(group => group.options.map(item => ({ ...item, group: group.label }))))
   switch (name) {
     case 'servers': return resources.servers()
     case 'crisis': return resources.crisisDrills()
     case 'claim': return resources.claimModes()
     case 'locations': return resources.essenceLocations()
-    case 'weapons': return unique(resources.weaponGroups().flatMap(group => group.options.map(item => ({ value: item.value, label: `${group.label} · ${item.label}` }))))
-    case 'collect.rare': return unique(resources.collectGroups().filter(group => group.configKey === 'AutoCollectRoutes').flatMap(group => group.options))
-    case 'collect.common': return unique(resources.collectGroups().filter(group => group.configKey === 'AutoCollectCommonRoutes').flatMap(group => group.options))
-    default: return []
+    case 'weapons': return unique(resources.weaponGroups().flatMap(group => group.options.map(item => ({ ...item, group: group.label }))))
+    case 'collect.rare': return routes('AutoCollectRoutes')
+    case 'collect.common': return routes('AutoCollectCommonRoutes')
   }
 }
 

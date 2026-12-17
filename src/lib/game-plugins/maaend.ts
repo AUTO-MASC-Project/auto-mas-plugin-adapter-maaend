@@ -2,17 +2,18 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
+import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
-import { planComponents } from '../maaend/plans.ts'
+import { planComponents, planOptions } from '../maaend/plans.ts'
 import { maaEndFromLegacy } from '../maaend/legacy.ts'
 import { loadResources } from '../maaend/resources.ts'
 import { overlayConfig } from '../maaend/overlay.ts'
 import { maaEndReport } from '../maaend/report.ts'
-import { bundleFailedFor, completedToday, noteBundle, recordCompleted, runtime, saveLogBundle } from '../maaend/runtime.ts'
+import { bundleFailedFor, completedToday, noteBundle, recordCompleted, resourceOptionNames, resourceOptions, runtime, saveLogBundle } from '../maaend/runtime.ts'
 
 export const maaEndProgram = (input: Input) => prepareExecutable(input, 'MaaEnd.exe', ['maaend.exe'])
 
@@ -189,6 +190,35 @@ export function maaEndObservation(): NativeObservation {
   }
 }
 
+const installRoot = async ({ config }: OptionContext) => (await maaEndProgram(config)).installRoot
+const nativeFile = async (context: OptionContext) => {
+  const { directory, file } = configuration(await installRoot(context))
+  return join(directory, file)
+}
+const instanceName = ({ config }: OptionContext) => typeof config.instance === 'string' ? config.instance : ''
+const optionSourceNames = resourceOptionNames.map(name => `maaend.opt.${name}`)
+
+/** Option sources (docs/contracts/options.md §3.2): instances and tasks from the MaaEnd configuration, option lists from interface.json. */
+const optionSources: Record<string, OptionSourceSpec> = {
+  'maaend.instances': {
+    cache: { key: installRoot, watch: async context => [await nativeFile(context)] },
+    resolve: async context => maaEndInstances(await installRoot(context)),
+  },
+  'maaend.native.tasks': {
+    cache: { key: async context => JSON.stringify([await installRoot(context), instanceName(context)]), watch: async context => [await nativeFile(context)] },
+    async resolve(context) {
+      const root = await installRoot(context)
+      return maaEndTaskChoices(await readNativeConfigurationFile({ root, ...configuration(root) }), instanceName(context))
+    },
+  },
+  ...Object.fromEntries(resourceOptionNames.map(name => [`maaend.opt.${name}`, {
+    localFormat: true,
+    cache: { key: installRoot, watch: async context => [join(await installRoot(context), 'interface.json')] },
+    resolve: async context => resourceOptions(await installRoot(context), name),
+  } satisfies OptionSourceSpec])),
+  'maaend.plans': { cache: false, resolve: () => planOptions() },
+}
+
 /** Changes left by a crashed run are undone only while no MaaEnd of that installation is running. */
 async function maaEndIdle(files: string[]): Promise<true | string> {
   for (const root of new Set(files.map(file => dirname(dirname(file))))) {
@@ -218,7 +248,13 @@ export const maaend: AdapterSpec = {
     summary: 'PC 版游戏由 MaaEnd 的「启动游戏」前置任务按 MaaEnd 自己配置的路径启动，所选游戏配置只用于互斥和关闭',
     reason: 'MaaEnd 的 LaunchGamePC 前置任务在启动时设置区服、HDR 和分辨率并绑定窗口，宿主直接启动会绕过这些设置',
     scope: ['pc'],
+  }, {
+    kind: 'option.local-format',
+    summary: '服务器、危境预演、领取方式、基质地点、目标武器和采集路线的下拉选项读取 MaaEnd interface.json 中 MaaEnd 专有的选项名',
+    reason: '这些选项名是 MaaEnd 自己的约定而非 ProjectInterface 的公开格式，MaaEnd 更新改名后可能读不出来，此时沿用上次读到的选项',
+    scope: optionSourceNames,
   }],
+  optionSources,
   fromLegacy: maaEndFromLegacy,
   detailComponents: script => [{
     type: 'table', title: 'MaaEnd 原生任务计划', query: 'maaend.native.plan', queryInput: { scriptId: script.id },

@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { loadProject } from '../../shared/maa/project.ts'
 
@@ -87,19 +86,10 @@ export function normalizeName(value: string) {
   return value.replace(/<[^>]*>/gu, '').replace(/[\u{1f000}-\u{1faff}⌀-⏿☀-➿⬀-⯿️‍⃣]/gu, '').replace(/\s+/gu, '').trim()
 }
 
-const cache = new Map<string, { at: number; stamp: number; resources: Resources }>()
-
+/** Reads interface.json on every call; option lists are cached by the host (docs/contracts/options.md). */
 export async function loadResources(root: string): Promise<Resources | undefined> {
-  const path = join(root, 'interface.json')
-  const stamp = await stat(path).then(info => info.mtimeMs, () => undefined)
-  if (stamp === undefined) return undefined
-  const cached = cache.get(root)
-  if (cached && cached.stamp === stamp && Date.now() - cached.at < 30_000) return cached.resources
-  try {
-    const resources = new Resources(await loadProject(path, { confined: true }))
-    cache.set(root, { at: Date.now(), stamp, resources })
-    return resources
-  } catch { return undefined }
+  try { return new Resources(await loadProject(join(root, 'interface.json'), { confined: true })) }
+  catch { return undefined }
 }
 
 export async function requireResources(root: string): Promise<Resources> {

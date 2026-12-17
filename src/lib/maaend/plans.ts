@@ -112,15 +112,12 @@ function parseKey(input: Input): PlanKey {
   return key
 }
 
-function planOptions(extra: { value: string; label: string }[]) {
-  const plans = planStore?.list<Plan>(planCollection) ?? []
-  return [...extra, ...plans.map(plan => ({ value: plan.id, label: plan.name }))]
+/** Options of the `maaend.plans` source: the saved plans only, sentinels are static options of the fields using it. */
+export function planOptions() {
+  return (planStore?.list<Plan>(planCollection) ?? []).map(plan => ({ value: plan.id, label: plan.name }))
 }
 
 export const planQueries = {
-  'maaend.plans.sanity': () => planOptions([{ value: 'Fixed', label: '固定（使用账号里的设置）' }]),
-  'maaend.plans.essence': () => planOptions([{ value: 'Fixed', label: '固定（使用账号里的设置）' }, { value: 'Native', label: '沿用 MaaEnd 实例' }]),
-  'maaend.plans.pick': () => planOptions([]),
   'maaend.plans.list': () => (planStore?.list<Plan>(planCollection) ?? []).map(plan => {
     const now = new Date()
     const slot = currentSlot(plan, now)
@@ -157,7 +154,7 @@ export const planActions = {
 }
 
 const slotOptions = slotNames.map(value => ({ value, label: slotLabel(value) }))
-const planField = (extra: Partial<Field> = {}): Field => ({ key: 'planId', label: '计划表', kind: 'select', source: 'maaend.plans.pick', ...extra })
+const planField = (extra: Partial<Field> = {}): Field => ({ key: 'planId', label: '计划表', kind: 'select', source: 'maaend.plans', ...extra })
 
 export const planComponents: Component[] = [
   { type: 'table', title: 'MaaEnd 计划表', query: 'maaend.plans.list', columns: [{ key: 'name', label: '名称' }, { key: 'mode', label: '模式' },
