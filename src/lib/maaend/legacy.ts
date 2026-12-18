@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { gameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import { anchorFromOrdinal, type PlanBody, type PlanSlot } from '@auto-mas/plugin-sdk/server/plans'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
@@ -22,7 +21,6 @@ export function maaEndFromLegacy(legacy: { type: string; config: Input }, scope:
     const info = record(data.Info) ?? {}
     const game = record(data.Game) ?? {}
     const run = record(data.Run) ?? {}
-    if (typeof info.Path === 'string' && info.Path.trim() && !/[\u0000-\u001f]/u.test(info.Path)) output.command = join(info.Path.trim(), 'MaaEnd.exe')
     if (typeof game.CloseOnFinish === 'boolean') output.closeMode = game.CloseOnFinish ? 'close' : 'keep'
     put(output, 'setResolution', typeof game.SetResolution === 'boolean' ? game.SetResolution : undefined)
     put(output, 'autoHdr', oneOf(game.AutoHDR, ['Unchanged', 'Disable', 'Enable']))
