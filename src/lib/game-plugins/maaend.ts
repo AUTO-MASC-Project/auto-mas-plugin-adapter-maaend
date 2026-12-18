@@ -46,6 +46,9 @@ export const maaEndProvider: InstallationProvider = {
     return slug ? { repository: slug, asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } : undefined
   },
   compareVersions: compareMirrorVersions,
+  catalog: [{ id: 'maaend', label: 'MaaEnd', description: '终末地小助手',
+    mirrorchyan: { rid: 'MaaEnd', platform: hostMirrorPlatform() },
+    github: { repository: 'MaaEnd/MaaEnd', asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } }],
   // MXU's own settings, instances and logs.
   preserve: ['config', 'debug', 'cache'],
   async install(installation, artifact, context) {
