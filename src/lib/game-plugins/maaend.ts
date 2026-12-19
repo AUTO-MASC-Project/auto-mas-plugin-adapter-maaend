@@ -306,7 +306,7 @@ export const maaend: AdapterSpec = {
     const owner = script.accountId ?? script.id
     const raw = await readFile(file, 'utf8')
     const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, day,
-      done: completedToday(owner, day.date), bundleFailed: bundleFailedFor(root) })
+      done: await completedToday(owner, day.date), bundleFailed: bundleFailedFor(root) })
     const report = maaEndReport({
       taskNames: resources?.taskNames(), inventoryTasks: new Set(['ProtocolSpace']), colorMatchFailed: resources?.colorMatchFailed(),
       inventory: settings.notifyInventory, statistics: settings.notifyStatistics, pushLogMode: settings.pushLogMode, notes: overlay.notes, task: options.task,
@@ -319,7 +319,7 @@ export const maaend: AdapterSpec = {
     catch (error) { failure = error ?? new Error('MaaEnd 运行失败') }
     // Restore before the log bundle, as before; the host's own restore afterwards only reports the same result.
     finally { await managed.restore() }
-    if (!failure) recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), day.date)
+    if (!failure) await recordCompleted(owner, [...overlay.dailyOnce].filter(name => report.completedNames.has(name)), day.date)
     if (failure && game.saveLogBundle && !options.signal.aborted) {
       try {
         const name = await saveLogBundle(root, game.logBundlePath || join(runtime.dataDir ?? root, 'debug', 'maaend'), now)

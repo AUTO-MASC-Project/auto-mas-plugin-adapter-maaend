@@ -1,36 +1,39 @@
 import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { MasDatabase } from '@auto-mas/plugin-sdk/server/database'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { taskToggles } from './constants.ts'
 import { requireResources, type Choice, type CollectGroup } from './resources.ts'
 
-/** The slice of the host database the daily records need. */
-export type DailyStore = {
-  get<T extends { id: string }>(collection: string, id: string): T | undefined
-  put<T extends { id: string }>(collection: string, entry: T): T
-}
-
 /** Shared state the plugin entry hands over once the host services are ready. */
-export const runtime: { dataDir?: string; store?: DailyStore } = {}
+export const runtime: { dataDir?: string; database?: MasDatabase } = {}
 
 /* ---------- Tasks that only run once a day ---------- */
 
 const dailyCollection = 'maaend-daily'
 type Daily = { id: string; day: string; tasks: string[] }
 
+declare module '@auto-mas/plugin-sdk/server/database' {
+  interface MasTables { 'maaend-daily': Daily }
+}
+
 /** `day` is the game day ('YYYY-MM-DD') of the run. */
-export function completedToday(owner: string, day: string): ReadonlySet<string> {
-  const record = runtime.store?.get<Daily>(dailyCollection, owner)
+export async function completedToday(owner: string, day: string): Promise<ReadonlySet<string>> {
+  const record = await runtime.database?.get(dailyCollection, owner)
   return new Set(record && record.day === day ? record.tasks : [])
 }
 
-export function recordCompleted(owner: string, names: Iterable<string>, day: string) {
-  if (!runtime.store) return
-  const record = runtime.store.get<Daily>(dailyCollection, owner)
-  const tasks = new Set(record?.day === day ? record.tasks : [])
-  for (const name of names) tasks.add(name)
-  runtime.store.put<Daily>(dailyCollection, { id: owner, day, tasks: [...tasks] })
+export async function recordCompleted(owner: string, names: Iterable<string>, day: string) {
+  const database = runtime.database
+  if (!database) return
+  const done = [...names]
+  await database.transaction(async tx => {
+    const record = await tx.get(dailyCollection, owner)
+    const tasks = new Set(record?.day === day ? record.tasks : [])
+    for (const name of done) tasks.add(name)
+    await tx.put(dailyCollection, { id: owner, day, tasks: [...tasks] })
+  })
 }
 
 /* ---------- Failure log bundle ---------- */

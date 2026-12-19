@@ -3,18 +3,18 @@ import { field, runner, text, ui, type FeatureRuntime } from '@auto-mas/plugin-s
 import { maaEndNativeConfiguration, maaEndNativePlan, maaEndProgram, maaend, updateMaaEndTask } from './lib/game-plugins/maaend.ts'
 import { openNativeEditor } from './shared/game-plugins/native.ts'
 import { registerNativeConfiguration } from '@auto-mas/plugin-sdk/server/native-config'
-import { runtime, type DailyStore } from './lib/maaend/runtime.ts'
-import { store } from '@auto-mas/plugin-sdk/server/features'
+import { runtime } from './lib/maaend/runtime.ts'
+import { database } from '@auto-mas/plugin-sdk/server/features'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 
 export default function createFeature({ dataDir }: FeatureRuntime) {
   runtime.dataDir = dataDir
   return adapterFeature(maaend, { apply(ctx) {
-    ctx.inject(['mas.storage-core'], scope => {
+    ctx.inject(['mas.database'], scope => {
       scope.effect(() => {
-        runtime.store = store(scope) as unknown as DailyStore
-        return () => { runtime.store = undefined }
+        runtime.database = database(scope)
+        return () => { runtime.database = undefined }
       })
     })
     registerNativeConfiguration(ctx, dataDir, maaend.id, maaEndNativeConfiguration, updateMaaEndTask)
