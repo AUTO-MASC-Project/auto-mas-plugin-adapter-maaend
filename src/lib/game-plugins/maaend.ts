@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { gameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
+import type { InstallationProvider, InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
+import { compareMirrorVersions, hostMirrorPlatform } from '@auto-mas/plugin-sdk/server/mirrorchyan'
+import { assertWindowsProgramIdle, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
 import { maaEndClock } from '../maaend/constants.ts'
@@ -16,12 +18,55 @@ import { overlayConfig } from '../maaend/overlay.ts'
 import { maaEndReport } from '../maaend/report.ts'
 import { bundleFailedFor, completedToday, noteBundle, recordCompleted, resourceOptionNames, resourceOptions, runtime, saveLogBundle } from '../maaend/runtime.ts'
 
-export const maaEndProgram = (input: Input) => prepareExecutable(input, 'MaaEnd.exe', ['maaend.exe'])
+type Program = Pick<InstallationSnapshot, 'path'> | undefined
+
+/** MaaEnd.exe and the installation folder of the script program the script runs (`script.installation`). */
+export async function maaEndProgram(installation: Program) {
+  if (!installation?.path) throw new Error('请选择 MaaEnd（在「脚本程序」页登记）')
+  return { command: await existingPath(join(installation.path, 'MaaEnd.exe'), 'MaaEnd.exe'), installRoot: installation.path }
+}
+
+export const maaEndKind = 'maaend'
+
+/** MaaEnd 脚本程序类型：版本、Mirror酱资源和 GitHub 仓库都来自安装目录的 interface.json。 */
+export const maaEndProvider: InstallationProvider = {
+  label: 'MaaEnd', pathKind: 'directory', pathHint: '包含 MaaEnd.exe 的 MaaEnd 安装目录。',
+  async inspect(path) {
+    const exe = await stat(join(path, 'MaaEnd.exe')).catch(() => undefined)
+    if (!exe?.isFile()) throw new Error('目录中没有 MaaEnd.exe')
+    const project = await loadProject(join(path, 'interface.json'), { confined: true }).catch(() => undefined)
+    return { version: project?.version, name: 'MaaEnd' }
+  },
+  async mirrorchyan(installation) {
+    const { rid } = await interfaceMeta(installation.path)
+    return { rid: rid ?? 'MaaEnd', platform: hostMirrorPlatform() }
+  },
+  async github(installation) {
+    const slug = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/iu.exec((await interfaceMeta(installation.path)).github ?? '')?.[1]
+    return slug ? { repository: slug, asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } : undefined
+  },
+  compareVersions: compareMirrorVersions,
+  catalog: [{ id: 'maaend', label: 'MaaEnd', description: '终末地小助手',
+    mirrorchyan: { rid: 'MaaEnd', platform: hostMirrorPlatform() },
+    github: { repository: 'MaaEnd/MaaEnd', asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } }],
+  // MXU's own settings, instances and logs.
+  preserve: ['config', 'debug', 'cache'],
+  async install(installation, artifact, context) {
+    await assertWindowsProgramIdle(join(installation.path, 'MaaEnd.exe'), context.signal)
+    await context.installArchive(artifact.file, artifact.type)
+  },
+}
+
+async function interfaceMeta(root: string) {
+  const document = object(JSON.parse((await readFile(join(root, 'interface.json'), 'utf8').catch(() => '{}')).replace(/^\uFEFF/u, '') || '{}'))
+  const value = (key: string) => typeof document?.[key] === 'string' && (document[key] as string).trim() ? (document[key] as string).trim() : undefined
+  return { rid: value('mirrorchyan_rid'), github: value('github') }
+}
 
 const configuration = (root: string) => ({ directory: join(root, 'config'), file: 'mxu-MaaEnd.json' })
 
-export async function maaEndNativeConfiguration(input: Input) {
-  const { command, installRoot: root } = await maaEndProgram(input)
+export async function maaEndNativeConfiguration(_config: Input, _input: Input, installation?: InstallationSnapshot) {
+  const { command, installRoot: root } = await maaEndProgram(installation)
   return { root, ...configuration(root), command }
 }
 
@@ -105,8 +150,8 @@ async function savedInstance(root: string, name: unknown) {
   return found
 }
 
-export async function maaEndLaunch(config: Input, account: Input) {
-  const { command, installRoot: cwd } = await maaEndProgram(config)
+export async function maaEndLaunch(installation: Program, config: Input, account: Input) {
+  const { command, installRoot: cwd } = await maaEndProgram(installation)
   const selected = await savedInstance(cwd, account.instance || config.instance)
   return { command, cwd, args: ['--autostart', `--instance=${selected.value}`, '--quit-after-run'], instance: selected.value }
 }
@@ -116,8 +161,8 @@ const scheduleTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/u
 const displayName = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 180) : undefined
 
 // MXU SavedTask / SavedInstance / SchedulePolicy. Show recorded values only; a changed shape makes the preview unavailable.
-export async function maaEndNativePlan(config: Input, instance?: string) {
-  const { installRoot } = await maaEndProgram(config)
+export async function maaEndNativePlan(installation: Program, config: Input, instance?: string) {
+  const { installRoot } = await maaEndProgram(installation)
   const { item, label } = await savedInstance(installRoot, instance || config.instance)
   if (!Array.isArray(item.tasks) || item.tasks.length > 1000) throw new Error('MaaEnd 实例任务列表格式无效')
   const policies = item.schedulePolicies ?? []
@@ -191,7 +236,7 @@ export function maaEndObservation(): NativeObservation {
   }
 }
 
-const installRoot = async ({ config }: OptionContext) => (await maaEndProgram(config)).installRoot
+const installRoot = async ({ installation }: OptionContext) => (await maaEndProgram(installation)).installRoot
 const nativeFile = async (context: OptionContext) => {
   const { directory, file } = configuration(await installRoot(context))
   return join(directory, file)
@@ -231,12 +276,13 @@ async function maaEndIdle(files: string[]): Promise<true | string> {
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
   description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。选择模拟器时 MASC 只负责启动并占用该设备，MaaEnd 仍按实例自己的设备设置连接，两者须指向同一设备；选择桌面游戏时游戏由 MaaEnd 按自身配置的路径启动，游戏配置应指向同一个游戏，仅用于互斥和结束后的关闭。',
-  scriptFields: [executableField('MaaEnd.exe'), { key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'command', required: true }, ...gameScriptFields],
+  scriptFields: [{ key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'installationId', required: true }, ...gameScriptFields],
   scriptSections,
   accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],
   accountSections,
   runDefaults: { attempts: 3, idleMinutes: 10 },
   isolation: { mode: 'managed', idle: maaEndIdle },
+  installation: { kinds: [maaEndKind], required: true },
   targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }] },
   exceptions: [{
     kind: 'isolation.tool-state',
@@ -276,14 +322,14 @@ export const maaend: AdapterSpec = {
       { key: 'confirmed', label: '确认修改此原生实例', kind: 'boolean', hint: '使用该实例的账号下次运行时会采用此设置。' },
     ],
   }, ...nativeConfigurationComponents('maaend', script)],
-  prepare: async input => {
-    const launch = await maaEndLaunch(input, {})
+  prepare: async (input, _previous, context) => {
+    const launch = await maaEndLaunch(context?.installation, input, {})
     validateGameSettings(gameSettings(input))
-    return { ...input, command: launch.command, installRoot: launch.cwd, instance: launch.instance }
+    return { ...input, instance: launch.instance }
   },
   async validateAccount(_script, config) { validateAccountSettings(accountSettings(config)) },
   async validateRun(script) {
-    await maaEndLaunch(script.adapterConfig as Input, script.accountConfig as Input ?? {})
+    await maaEndLaunch(script.installation, script.adapterConfig as Input, script.accountConfig as Input ?? {})
     validateGameSettings(gameSettings(script.adapterConfig as Input))
     validateAccountSettings(accountSettings(script.accountConfig as Input))
   },
@@ -292,7 +338,7 @@ export const maaend: AdapterSpec = {
     if (!managed) throw new Error('宿主未提供托管文件会话，无法写入 MaaEnd 实例配置，请更新 AUTO-MASC')
     const config = script.adapterConfig as Input ?? {}
     const account = script.accountConfig as Input ?? {}
-    const launch = await maaEndLaunch(config, account)
+    const launch = await maaEndLaunch(script.installation, config, account)
     await assertWindowsProgramIdle(launch.command, options.signal)
     const game = gameSettings(config)
     const settings = accountSettings(account)

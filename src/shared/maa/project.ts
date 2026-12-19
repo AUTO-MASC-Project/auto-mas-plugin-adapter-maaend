@@ -2,7 +2,7 @@ import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { getNodeValue, parseTree, printParseErrorCode } from 'jsonc-parser';
 import type { ParseError } from 'jsonc-parser';
-import { managedRevisionPath, readManagedProject, withinProject } from './managed-project-path.ts';
+import { withinProject } from './path-scope.ts';
 
 export type MaaOptionValue = string | boolean | string[] | Record<string, string>;
 
@@ -166,10 +166,7 @@ export async function loadProject(input: string, options: ReadOptions = {}): Pro
   if (!input.trim()) throw new Error('A MaaFramework project directory or interface file is required.');
   const providedPath = resolve(input);
   const directoryInput = (await stat(providedPath)).isDirectory();
-  const managed = directoryInput && !options.confined ? await readManagedProject(providedPath) : undefined;
-  const path = directoryInput
-    ? join(managed ? await managedRevisionPath(providedPath, managed.current) : providedPath, 'interface.json')
-    : providedPath;
+  const path = directoryInput ? join(providedPath, 'interface.json') : providedPath;
   const directory = dirname(path);
   const mainCanonical = await realpath(path);
   const root = options.confined ? await realpath(directory) : undefined;
