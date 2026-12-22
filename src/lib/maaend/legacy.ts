@@ -12,7 +12,7 @@ function put(output: Input, key: string, value: unknown) { if (value !== undefin
 /**
  * Original MaaEndConfig / MaaEndUserConfig to this adapter's fields. Only values with a direct counterpart are returned:
  * accounts, passwords, notification channels and the Mirror 酱 CDK stay with the host or are not migrated.
- * The host binds the plan SanityMode refers to; AutoEssenceMode keeps only its "Native" choice, plans decide essence days themselves.
+ * The host binds the plan SanityMode refers to; AutoEssenceMode "Native" leaves the essence fields empty, plans decide essence days themselves.
  */
 export function maaEndFromLegacy(legacy: { type: string; config: Input }, scope: 'script' | 'account'): Input {
   const data = legacy.config
@@ -36,35 +36,40 @@ export function maaEndFromLegacy(legacy: { type: string; config: Input }, scope:
   const info = record(data.Info) ?? {}
   const task = record(data.Task) ?? {}
   const notify = record(data.Notify) ?? {}
-  // A shared or independent account was written by the original; a native one kept MaaEnd's own settings.
-  output.quickConfig = info.Base === 'native' ? false : info.IfQuickConfig !== false
-  put(output, 'sanityStrategy', oneOf(info.SanityStrategy, ['MAS', 'Native', 'Inventory']))
-  for (const { name } of taskToggles) {
-    const value = task[`If${name}`] ?? (name === 'ProtocolSpace' ? task.IfSanity : undefined)
-    if (typeof value === 'boolean') output[toggleKey(name)] = value
+  // Without the original's quick config every override stays empty, so the run keeps the instance as the original did.
+  const overrides = info.Base !== 'native' && info.IfQuickConfig !== false
+  if (overrides) {
+    // The original's "Native" strategy and essence mode are an empty override here.
+    put(output, 'sanityStrategy', oneOf(info.SanityStrategy, ['MAS', 'Inventory']))
+    for (const { name } of taskToggles) {
+      const value = task[`If${name}`] ?? (name === 'ProtocolSpace' ? task.IfSanity : undefined)
+      if (typeof value === 'boolean') output[toggleKey(name)] = value
+    }
+    if (info.AutoEssenceMode !== 'Native') output.essenceMode = 'Fixed'
+    put(output, 'sanityTaskType', oneOf(task.SanityTaskType, ['OperatorProgression', 'WeaponProgression', 'CrisisDrills', 'Essence']))
+    put(output, 'operatorProgression', oneOf(task.OperatorProgression, ['OperatorEXP', 'Promotions', 'T-Creds', 'SkillUp']))
+    put(output, 'weaponProgression', oneOf(task.WeaponProgression, ['WeaponEXP', 'WeaponTune']))
+    if (typeof task.CrisisDrills === 'string' && /^[\w-]{1,80}$/u.test(task.CrisisDrills)) output.crisisDrills = task.CrisisDrills
+    put(output, 'rewardsSet', oneOf(task.RewardsSetOption, ['RewardsSetA', 'RewardsSetB']))
+    if (typeof task.SupplyPlanLimits === 'string' && task.SupplyPlanLimits.trim().startsWith('{')) output.inventoryLimits = task.SupplyPlanLimits
+    if (typeof task.ProtocolSpaceObtainModeClaim === 'string' && /^\w{1,80}$/u.test(task.ProtocolSpaceObtainModeClaim)) output.obtainClaim = task.ProtocolSpaceObtainModeClaim
+    if (info.AutoEssenceMode !== 'Native') {
+      put(output, 'essenceMenu', oneOf(task.AutoEssenceMenu, ['Random', 'Location', 'Target']))
+      if (typeof task.AutoEssenceSpecifiedLocation === 'string' && task.AutoEssenceSpecifiedLocation.trim()) output.essenceLocation = task.AutoEssenceSpecifiedLocation.trim()
+      if (Array.isArray(task.AutoEssenceTargetWeapons)) output.essenceWeapons = task.AutoEssenceTargetWeapons.filter((item): item is string => typeof item === 'string')
+    }
+    put(output, 'collectMode', oneOf(task.AutoCollectMode, ['Distributed', 'Concentrated']))
+    for (const [from, to] of [['AutoCollectRoutes', 'collectRoutes'], ['AutoCollectCommonRoutes', 'collectCommonRoutes']] as const) {
+      const value = task[from]
+      if (Array.isArray(value)) output[to] = value.filter((item): item is string => typeof item === 'string')
+    }
+    put(output, 'deliveryCommission', oneOf(task.SeizeDeliveryJobsCommissionSource, ['Unlimited', 'WulingCity', 'TestArea']))
+    if (typeof task.SeizeDeliveryJobsReward === 'number' && task.SeizeDeliveryJobsReward >= 0 && task.SeizeDeliveryJobsReward <= 9999) output.deliveryReward = task.SeizeDeliveryJobsReward
+    try {
+      const once = typeof task.DailyOnceTasks === 'string' ? JSON.parse(task.DailyOnceTasks) as unknown : task.DailyOnceTasks
+      if (Array.isArray(once)) output.dailyOnce = once.filter((item): item is string => typeof item === 'string' && taskToggles.some(toggle => toggle.name === item))
+    } catch { /* an unreadable list stays empty */ }
   }
-  if (info.AutoEssenceMode === 'Native') output.essenceMode = 'Native'
-  put(output, 'sanityTaskType', oneOf(task.SanityTaskType, ['OperatorProgression', 'WeaponProgression', 'CrisisDrills', 'Essence']))
-  put(output, 'operatorProgression', oneOf(task.OperatorProgression, ['OperatorEXP', 'Promotions', 'T-Creds', 'SkillUp']))
-  put(output, 'weaponProgression', oneOf(task.WeaponProgression, ['WeaponEXP', 'WeaponTune']))
-  if (typeof task.CrisisDrills === 'string' && /^[\w-]{1,80}$/u.test(task.CrisisDrills)) output.crisisDrills = task.CrisisDrills
-  put(output, 'rewardsSet', oneOf(task.RewardsSetOption, ['RewardsSetA', 'RewardsSetB']))
-  if (typeof task.SupplyPlanLimits === 'string' && task.SupplyPlanLimits.trim().startsWith('{')) output.inventoryLimits = task.SupplyPlanLimits
-  if (typeof task.ProtocolSpaceObtainModeClaim === 'string' && /^\w{1,80}$/u.test(task.ProtocolSpaceObtainModeClaim)) output.obtainClaim = task.ProtocolSpaceObtainModeClaim
-  put(output, 'essenceMenu', oneOf(task.AutoEssenceMenu, ['Random', 'Location', 'Target']))
-  if (typeof task.AutoEssenceSpecifiedLocation === 'string' && task.AutoEssenceSpecifiedLocation.trim()) output.essenceLocation = task.AutoEssenceSpecifiedLocation.trim()
-  if (Array.isArray(task.AutoEssenceTargetWeapons)) output.essenceWeapons = task.AutoEssenceTargetWeapons.filter((item): item is string => typeof item === 'string')
-  put(output, 'collectMode', oneOf(task.AutoCollectMode, ['Distributed', 'Concentrated']))
-  for (const [from, to] of [['AutoCollectRoutes', 'collectRoutes'], ['AutoCollectCommonRoutes', 'collectCommonRoutes']] as const) {
-    const value = task[from]
-    if (Array.isArray(value)) output[to] = value.filter((item): item is string => typeof item === 'string')
-  }
-  put(output, 'deliveryCommission', oneOf(task.SeizeDeliveryJobsCommissionSource, ['Unlimited', 'WulingCity', 'TestArea']))
-  if (typeof task.SeizeDeliveryJobsReward === 'number' && task.SeizeDeliveryJobsReward >= 0 && task.SeizeDeliveryJobsReward <= 9999) output.deliveryReward = task.SeizeDeliveryJobsReward
-  try {
-    const once = typeof task.DailyOnceTasks === 'string' ? JSON.parse(task.DailyOnceTasks) as unknown : task.DailyOnceTasks
-    if (Array.isArray(once)) output.dailyOnce = once.filter((item): item is string => typeof item === 'string' && taskToggles.some(toggle => toggle.name === item))
-  } catch { /* an unreadable list keeps the default */ }
   put(output, 'notifyInventory', typeof notify.IfSendInventory === 'boolean' ? notify.IfSendInventory : undefined)
   put(output, 'notifyStatistics', typeof notify.IfSendStatistic === 'boolean' ? notify.IfSendStatistic : undefined)
   put(output, 'pushLogMode', oneOf(notify.PushLogMode, ['关闭', '逐条', '汇总']))

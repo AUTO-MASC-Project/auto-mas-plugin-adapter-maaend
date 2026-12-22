@@ -47,20 +47,28 @@ function naturalOrder(left: string, right: string) {
   return a < b ? -1 : a > b ? 1 : x - y
 }
 
-/** Which routes run today. Rare and common routes rotate over a three day cycle, as the original does. */
-export function selectCollectRoutes(mode: string, selections: Record<CollectGroup['configKey'], string[] | undefined>, groups: CollectGroup[], day: GameDay) {
+const caseOf = (value: unknown) => { const name = object(value)?.caseName; return typeof name === 'string' ? name : undefined }
+const caseNames = (value: unknown) => { const names = object(value)?.caseNames; return Array.isArray(names) ? names.filter((item): item is string => typeof item === 'string') : undefined }
+const medication = (on: boolean) => select(on ? 'UseMedication' : 'EndTask')
+
+/**
+ * Which routes run today. `selections` are the routes wanted per kind, the account's or else the instance's.
+ * With a mode, rare and common routes rotate over a three day cycle as the original does; without one every wanted route runs.
+ */
+export function selectCollectRoutes(mode: string | undefined, selections: Record<CollectGroup['configKey'], string[] | undefined>, groups: CollectGroup[], day: GameDay) {
   const cycle = pythonOrdinal(day) % 3
   const chosen = {} as Record<CollectGroup['configKey'], Set<string>>
   for (const key of ['AutoCollectRoutes', 'AutoCollectCommonRoutes'] as const) {
     const members = groups.filter(group => group.configKey === key)
     const ordered = [...new Set(members.flatMap(group => group.options.map(option => option.value)))].sort(naturalOrder)
     const wanted = new Set(selections[key] ?? members.flatMap(group => group.defaults))
-    chosen[key] = new Set(ordered.filter((route, index) => wanted.has(route) && (mode === 'Concentrated' ? cycle === 0 : index % 3 === cycle)))
+    const today = (index: number) => !mode || (mode === 'Concentrated' ? cycle === 0 : index % 3 === cycle)
+    chosen[key] = new Set(ordered.filter((route, index) => wanted.has(route) && today(index)))
   }
   return Object.fromEntries(groups.map(group => [group.value, group.options.map(option => option.value).filter(route => chosen[group.configKey].has(route))]))
 }
 
-function writeCollect(task: Task, routes: Record<string, string[]>, groups: CollectGroup[], resources: Resources) {
+function writeCollect(task: Task, routes: Record<string, string[]>, groups: CollectGroup[], resources: Resources, rotated: boolean) {
   const values = options(task)
   const names = new Set(groups.map(group => group.value))
   for (const name of Object.keys(values)) if (name.startsWith('AutoCollect') && /(?:Routes|RareItems|CommonItems)$/u.test(name) && !names.has(name)) delete values[name]
@@ -68,56 +76,65 @@ function writeCollect(task: Task, routes: Record<string, string[]>, groups: Coll
   for (const region of new Set(groups.map(group => group.region).filter(Boolean))) {
     values[region] = { type: 'switch', value: groups.some(group => group.region === region && routes[group.value]?.length) }
   }
-  const schedule = resources.cases('AutoCollectSchedule')
+  // MASC's rotation decides the day, so MaaEnd's own weekly schedule must not skip it.
+  const schedule = rotated ? resources.cases('AutoCollectSchedule') : []
   if (schedule.length) values.AutoCollectSchedule = { type: 'checkbox', caseNames: schedule.map(item => item.value) }
 }
 
-function writeInventory(task: Task, account: AccountSettings, resources: Resources) {
+/** `chosen` is set when the account picked the inventory strategy itself; otherwise only the filled inventory fields are written. */
+function writeInventory(task: Task, account: AccountSettings, resources: Resources, chosen: boolean) {
   const inputs = resources.inventoryInputs()
   if (!inputs) throw new Error('当前 MaaEnd 不支持库存计划，请更新 MaaEnd 或改用其他协议空间策略')
-  const supplied = JSON.parse(account.inventoryLimits) as Record<string, unknown>
-  const known = new Set(inputs.map(item => item.name))
-  const unknown = Object.keys(supplied).filter(name => !known.has(name))
-  if (unknown.length) throw new Error(`库存目标包含当前 MaaEnd 不支持的材料：${unknown.join('、')}`)
-  const values: Record<string, string> = {}
-  for (const input of inputs) {
-    const value = supplied[input.name] ?? inventoryDefaults[input.name] ?? '0'
-    if (typeof value !== 'string' || !new RegExp(input.verify, 'u').test(value)) throw new Error(`库存目标「${input.label || input.name}」的格式或范围不符合当前 MaaEnd 的要求`)
-    values[input.name] = value
+  const values = options(task)
+  const written: Json = chosen ? { ProtocolSpaceMode: select('TargetInventory') } : {}
+  if (account.inventoryLimits !== undefined) {
+    const supplied = JSON.parse(account.inventoryLimits) as Record<string, unknown>
+    const known = new Set(inputs.map(item => item.name))
+    const unknown = Object.keys(supplied).filter(name => !known.has(name))
+    if (unknown.length) throw new Error(`库存目标包含当前 MaaEnd 不支持的材料：${unknown.join('、')}`)
+    const current = object(object(values.SupplyPlanLimits)?.values) ?? {}
+    const limits: Record<string, string> = {}
+    for (const input of inputs) {
+      const value = supplied[input.name] ?? current[input.name] ?? inventoryDefaults[input.name] ?? '0'
+      if (typeof value !== 'string' || !new RegExp(input.verify, 'u').test(value)) throw new Error(`库存目标「${input.label || input.name}」的格式或范围不符合当前 MaaEnd 的要求`)
+      limits[input.name] = value
+    }
+    if (!Object.values(limits).some(value => Number(value) > 0)) throw new Error('库存目标尚未设置，请至少填写一项大于 0 的目标')
+    written.SupplyPlanLimits = { type: 'input', values: limits }
   }
-  if (!Object.values(values).some(value => Number(value) > 0)) throw new Error('库存目标尚未设置，请至少填写一项大于 0 的目标')
-  if (!resources.claimModes().some(item => item.value === account.obtainClaim)) throw new Error('库存任务的领取方式已不受当前 MaaEnd 支持，请重新选择')
-  const medication = resources.cases('ProtocolSpaceUseSpMedication').some(item => item.value === 'EndTask') ? { ProtocolSpaceUseSpMedication: select(account.toggles.AutoUseSpMedication ? 'UseMedication' : 'EndTask') } : {}
-  Object.assign(options(task), {
-    ProtocolSpaceMode: select('TargetInventory'), SupplyPlanLimits: { type: 'input', values },
-    ProtocolSpaceObtainModeClaim: select(account.obtainClaim), ...medication,
-  })
+  if (account.obtainClaim !== undefined) {
+    if (!resources.claimModes().some(item => item.value === account.obtainClaim)) throw new Error('库存任务的领取方式已不受当前 MaaEnd 支持，请重新选择')
+    written.ProtocolSpaceObtainModeClaim = select(account.obtainClaim)
+  }
+  Object.assign(values, written)
 }
 
-function writeSanity(task: Task, account: AccountSettings, resources: Resources | undefined) {
+/** `chosen` is set when the account picked "指定任务" itself; otherwise only the filled task fields are written. */
+function writeSanity(task: Task, account: AccountSettings, resources: Resources | undefined, chosen: boolean) {
   const values = options(task)
   const supports = (option: string) => !resources || resources.optionSupported('ProtocolSpace', option)
-  if (supports('ProtocolSpaceMode')) values.ProtocolSpaceMode = select('ByCount')
-  const claim = supports('ProtocolSpaceObtainModeClaim') && !!resources?.option('ProtocolSpaceObtainModeClaim')
-  const legacy = supports('ProtocolSpaceObtainMode') && !!resources?.option('ProtocolSpaceObtainMode')
-  if (legacy) delete values.ProtocolSpaceSuccessAction
-  if (claim) delete values.ProtocolSpaceUsePermit
-  if (legacy) values.ProtocolSpaceObtainMode = select('ObtainScaling2')
-  if (claim) values.ProtocolSpaceObtainModeClaim = select('ObtainScaling2')
-  const type = account.sanityTaskType
-  values.ProtocolSpaceTab = select(type)
-  if (type === 'CrisisDrills' && resources && !resources.crisisDrills().some(item => item.value === account.crisisDrills)) {
+  if (chosen) {
+    // "指定任务" is the original's by-count run: it claims at scaling 2 instead of using permits or a success action.
+    if (supports('ProtocolSpaceMode')) values.ProtocolSpaceMode = select('ByCount')
+    const claim = supports('ProtocolSpaceObtainModeClaim') && !!resources?.option('ProtocolSpaceObtainModeClaim')
+    const legacy = supports('ProtocolSpaceObtainMode') && !!resources?.option('ProtocolSpaceObtainMode')
+    if (legacy) delete values.ProtocolSpaceSuccessAction
+    if (claim) delete values.ProtocolSpaceUsePermit
+    if (legacy) values.ProtocolSpaceObtainMode = select('ObtainScaling2')
+    if (claim) values.ProtocolSpaceObtainModeClaim = select('ObtainScaling2')
+  }
+  if (account.sanityTaskType) values.ProtocolSpaceTab = select(account.sanityTaskType)
+  if (account.crisisDrills && resources && !resources.crisisDrills().some(item => item.value === account.crisisDrills)) {
     throw new Error('当前 MaaEnd 不支持所选高阶培养任务，请更新 MaaEnd 或重新选择')
   }
-  values.OperatorProgression = select(account.operatorProgression)
-  values.WeaponProgression = select(account.weaponProgression)
-  values.CrisisDrills = select(account.crisisDrills)
-  if (supports('ProtocolSpaceUseSpMedication') && (!resources || resources.option('ProtocolSpaceUseSpMedication'))) {
-    values.ProtocolSpaceUseSpMedication = select(account.toggles.AutoUseSpMedication ? 'UseMedication' : 'EndTask')
-  }
-  const detail = type === 'OperatorProgression' ? account.operatorProgression : type === 'WeaponProgression' ? account.weaponProgression : ''
-  const rewards = rewardsSetCases[detail]
-  if (rewards && stagesWithRewardsSet.has(detail)) values[rewards[0]] = select(account.rewardsSet === 'RewardsSetB' ? rewards[2] : rewards[1])
+  if (account.operatorProgression) values.OperatorProgression = select(account.operatorProgression)
+  if (account.weaponProgression) values.WeaponProgression = select(account.weaponProgression)
+  if (account.crisisDrills) values.CrisisDrills = select(account.crisisDrills)
+  // The reward set belongs to the detailed task the run ends up with, the account's or else the instance's.
+  const type = caseOf(values.ProtocolSpaceTab)
+  const detail = type === 'OperatorProgression' ? caseOf(values.OperatorProgression) : type === 'WeaponProgression' ? caseOf(values.WeaponProgression) : undefined
+  const rewards = detail ? rewardsSetCases[detail] : undefined
+  if (account.rewardsSet && rewards && stagesWithRewardsSet.has(detail!)) values[rewards[0]] = select(account.rewardsSet === 'RewardsSetB' ? rewards[2] : rewards[1])
 }
 
 function writeEssence(task: Task, account: AccountSettings, resources: Resources | undefined) {
@@ -126,37 +143,37 @@ function writeEssence(task: Task, account: AccountSettings, resources: Resources
   const hasMenu = !!resources?.option('AutoEssenceMenu')
   const location = account.essenceLocation
   const weapons = account.essenceWeapons
-  const menu = account.essenceMenu
-  const clearTargets = () => { for (const name of Object.keys(values)) if (name.startsWith('AutoEssenceWeapons') || name.startsWith('AutoEssenceWeaponType')) delete values[name] }
-  if (hasMenu) {
-    values.AutoEssenceMenu = select(menu)
-    delete values.AutoEssenceChooseLocation
-    delete values.AutoEssenceSelectLocation
-  } else delete values.AutoEssenceMenu
-  if (menu !== 'Target' || !hasMenu) { clearTargets(); delete values.AutoEssenceObtainModeClaimOnlyForcedFilter }
-  if (menu === 'Target' && hasMenu) {
-    clearTargets()
+  if (hasMenu && account.essenceMenu) values.AutoEssenceMenu = select(account.essenceMenu)
+  const menu = hasMenu ? caseOf(values.AutoEssenceMenu) : undefined
+  if (menu === 'Target' && weapons) {
+    for (const name of Object.keys(values)) if (name.startsWith('AutoEssenceWeapons') || name.startsWith('AutoEssenceWeaponType')) delete values[name]
     const selected = new Set(weapons)
     const matched = new Set<string>()
     for (const group of resources?.weaponGroups() ?? []) {
       const members = new Set(group.options.map(item => item.value))
       const chosen = group.options.map(item => item.value).filter(value => selected.has(value))
       chosen.forEach(value => matched.add(value))
-      if (!selected.size) continue
       if (supports(group.name)) values[group.name] = { type: 'checkbox', caseNames: chosen }
       if (supports(`AutoEssenceWeaponType${group.value}`)) values[`AutoEssenceWeaponType${group.value}`] = { type: 'switch', value: [...selected].some(value => members.has(value)) }
     }
     const unknown = [...selected].filter(value => !matched.has(value))
     if (unknown.length) throw new Error(`目标武器包含当前 MaaEnd 资源中不存在的选项：${unknown.join('、')}`)
     if (resources?.option('AutoEssenceObtainModeClaimOnlyForcedFilter')) values.AutoEssenceObtainModeClaimOnlyForcedFilter = select('ObtainScaling2')
-  } else if (hasMenu && menu === 'Location') {
-    if (location && resources?.option('AutoEssenceSelectLocation')) values.AutoEssenceSelectLocation = select(location)
-  } else if (resources?.option('AutoEssenceChooseLocation')) {
-    if (location) values.AutoEssenceChooseLocation = { type: 'checkbox', caseNames: [location] }
-    else delete values.AutoEssenceChooseLocation
-  }
-  if (resources?.option('AutoUseSpMedication')) values.AutoUseSpMedication = select(account.toggles.AutoUseSpMedication ? 'UseMedication' : 'EndTask')
-  delete values.AutoEssenceSpecifiedLocation
+  } else if (menu === 'Location' && location) {
+    if (resources?.option('AutoEssenceSelectLocation')) values.AutoEssenceSelectLocation = select(location)
+  } else if (!hasMenu && location && resources?.option('AutoEssenceChooseLocation')) values.AutoEssenceChooseLocation = { type: 'checkbox', caseNames: [location] }
+}
+
+/** The option inside each sanity task that decides whether emergency sanity potions are used. */
+const medicationOptions: Record<string, string> = { ProtocolSpace: 'ProtocolSpaceUseSpMedication', AutoEssence: 'AutoUseSpMedication' }
+
+/** Writes the 应急理智加强剂 switch into a sanity task's own option. False when this MaaEnd has no such option. */
+function writeMedication(task: Task, on: boolean, resources: Resources | undefined) {
+  const option = medicationOptions[String(task.taskName)]
+  if (!option) return false
+  if (resources && !(resources.optionSupported(String(task.taskName), option) && resources.cases(option).some(item => item.value === 'EndTask'))) return false
+  options(task)[option] = medication(on)
+  return true
 }
 
 function ensureTask(tasks: Task[], name: string, controller: string) {
@@ -193,15 +210,21 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
     if (removed.size) notes.push(`实例中存在当前版本已移除的任务：${[...removed].join('、')}，已跳过。请在 MaaEnd 中更新任务列表`)
   }
 
+  // Every switch left empty keeps the instance's own state, so the instance decides what "wanted" means for it.
+  const instanceOn = (name: string) => tasks.some(task => task.taskName === name && !!task.enabled)
+  const wants = (name: string) => account.toggles[name] ?? instanceOn(name)
   const strategy = account.sanityStrategy
   // "Essence today" replaces protocol space with an essence run that uses the essence settings, as the original's plan key did.
-  const essenceDay = account.toggles.ProtocolSpace && strategy === 'MAS' && account.sanityTaskType === 'Essence'
-  const protocolOn = account.toggles.ProtocolSpace && !essenceDay
-  const essenceOn = account.toggles.AutoEssence || essenceDay
-  const essenceFixed = account.essenceMode === 'Fixed'
-  // An essence day always runs the essence task; with "沿用 MaaEnd 实例" it keeps the instance's own essence settings.
+  const essenceDay = wants('ProtocolSpace') && strategy !== 'Inventory' && account.sanityTaskType === 'Essence'
+  const protocolOn = wants('ProtocolSpace') && !essenceDay
+  const essenceOn = wants('AutoEssence') || essenceDay
+  // A filled essence field rewrites the essence options like "固定" does; with none the instance's own options stay.
+  const essenceFixed = account.essenceMode === 'Fixed' || !!(account.essenceMenu || account.essenceLocation || account.essenceWeapons)
+  // An essence day always runs the essence task.
   const essenceForced = essenceDay || essenceFixed
-  if (protocolOn && strategy !== 'Native') ensureTask(tasks, 'ProtocolSpace', controller)
+  const sanitySet = !!(account.sanityTaskType || account.operatorProgression || account.weaponProgression || account.crisisDrills || account.rewardsSet)
+  const inventorySet = account.inventoryLimits !== undefined || account.obtainClaim !== undefined
+  if (protocolOn && strategy) ensureTask(tasks, 'ProtocolSpace', controller)
   if (essenceOn && essenceForced) ensureTask(tasks, 'AutoEssence', controller)
   const slots = tasks.flatMap((task, index) => sanityTasksSet.has(String(task.taskName)) ? [index] : [])
   const ordered = slots.map(index => tasks[index]).sort((a, b) => Number(a.taskName === 'AutoEssence') - Number(b.taskName === 'AutoEssence'))
@@ -209,45 +232,81 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
 
   let routes: Record<string, string[]> | undefined
   let groups: CollectGroup[] = []
-  if (account.toggles.AutoCollect && tasks.some(task => task.taskName === collectTask)) {
+  const collect = tasks.find(task => task.taskName === collectTask)
+  const collectSet = account.collectMode !== undefined || !!account.collectRoutes || !!account.collectCommonRoutes
+  if (collectSet && collect && wants(collectTask)) {
     groups = resources?.collectGroups() ?? []
     if (!groups.length) throw new Error('无法读取 MaaEnd 自动采集路线，请检查安装资源或关闭自动采集')
-    routes = selectCollectRoutes(account.collectMode, { AutoCollectRoutes: account.collectRoutes, AutoCollectCommonRoutes: account.collectCommonRoutes }, groups, day)
+    const current = object(collect.optionValues) ?? {}
+    const instanceRoutes = (key: CollectGroup['configKey']) => groups.filter(group => group.configKey === key).flatMap(group => caseNames(current[group.value]) ?? group.defaults)
+    routes = selectCollectRoutes(account.collectMode, {
+      AutoCollectRoutes: account.collectRoutes ?? instanceRoutes('AutoCollectRoutes'),
+      AutoCollectCommonRoutes: account.collectCommonRoutes ?? instanceRoutes('AutoCollectCommonRoutes'),
+    }, groups, day)
   }
   const selected = new Set([deliveryTask, collectTask, ...account.dailyOnce])
   const configured = new Set<string>()
   const enabledNow = new Set<string>()
+  const wasOn = new Set(tasks.filter(task => task.enabled).map(task => String(task.taskName)))
+  /**
+   * A task's own state under its switch: empty keeps it, off turns it off, and on keeps the instance's choice among
+   * duplicates, turning on the first one only when none of that name was on.
+   */
+  const own = (task: Task, name: string) => {
+    const toggle = account.toggles[name]
+    if (toggle === undefined) return !!task.enabled
+    if (!toggle) return false
+    return !!task.enabled || (!wasOn.has(name) && tasks.find(item => item.taskName === name) === task)
+  }
   for (const task of tasks) {
     const name = String(task.taskName)
     if (name.startsWith('__MXU_') || name === closeTask || removed.has(name)) continue
     let enabled = !!task.enabled
+    // Whether MASC decided this task's state; only then is the controller's record brought in line.
+    let decided = account.toggles[name] !== undefined
     if (sanityTasksSet.has(name)) {
-      const native = name === 'ProtocolSpace' ? strategy === 'Native' : !essenceForced
+      const native = name === 'ProtocolSpace' ? !strategy && !essenceDay : !essenceForced
       const wanted = name === 'ProtocolSpace' ? protocolOn : essenceOn
-      enabled = wanted && (native ? enabled : !configured.has(name))
+      enabled = wanted && (native ? own(task, name) : !configured.has(name))
+      decided ||= !native
       if (enabled) configured.add(name)
-    } else if (name === collectTask) enabled = account.toggles.AutoCollect && !!routes && Object.values(routes).some(list => list.length)
-    else if (toggled.has(name)) enabled = account.toggles[name]
+    } else if (name === collectTask) enabled = own(task, name) && (!routes || Object.values(routes).some(list => list.length))
+    else if (toggled.has(name)) enabled = own(task, name)
+    decided ||= name === collectTask && !!routes
     if (enabled && selected.has(name) && ctx.done.has(name)) { enabled = false; notes.push(`${name} 今日已完成，已跳过`) }
     if (enabled && selected.has(name)) dailyOnce.add(name)
     if (!!task.enabled !== enabled) setEnabled(task, enabled, controller)
-    else if (controller && object(task.enabledByController)?.[controller] !== enabled && (toggled.has(name) || sanityTasksSet.has(name))) setEnabled(task, enabled, controller)
+    else if (decided && controller && object(task.enabledByController)?.[controller] !== enabled) setEnabled(task, enabled, controller)
     if (enabled) enabledNow.add(name)
   }
+  const missing = taskToggles.filter(({ name }) => account.toggles[name] && !tasks.some(task => task.taskName === name) && (!resources || resources.taskSupported(name)))
+  if (missing.length) notes.push(`实例中没有任务：${missing.map(task => task.label).join('、')}，对应开关未生效。请在 MaaEnd 中添加这些任务`)
 
+  const useMedication = account.toggles.AutoUseSpMedication
+  let medicationWritten = false
+  const sanityRunning = tasks.some(task => task.enabled && sanityTasksSet.has(String(task.taskName)))
   for (const task of tasks) {
     const name = String(task.taskName)
     if (!task.enabled || !enabledNow.has(name)) continue
+    if (useMedication !== undefined && sanityTasksSet.has(name)) medicationWritten = writeMedication(task, useMedication, resources) || medicationWritten
     if (name === deliveryTask) {
       const values = options(task)
-      if (!resources || resources.option('SeizeDeliveryJobsReward')) values.SeizeDeliveryJobsReward = { type: 'input', values: { Reward: String(account.deliveryReward) } }
-      if (!resources || resources.option('SeizeDeliveryJobsCommissionSource')) values.SeizeDeliveryJobsCommissionSource = select(account.deliveryCommission)
-    } else if (name === collectTask && routes && resources) writeCollect(task, routes, groups, resources)
-    else if (name === 'ProtocolSpace' && strategy === 'Inventory') {
-      if (!resources) throw new Error('无法读取 MaaEnd 的 interface.json，不能写入库存计划')
-      writeInventory(task, account, resources)
-    } else if (name === 'ProtocolSpace' && strategy === 'MAS') writeSanity(task, account, resources)
-    else if (name === 'AutoEssence' && essenceFixed) writeEssence(task, account, resources)
+      if (account.deliveryReward !== undefined && (!resources || resources.option('SeizeDeliveryJobsReward'))) values.SeizeDeliveryJobsReward = { type: 'input', values: { Reward: String(account.deliveryReward) } }
+      if (account.deliveryCommission && (!resources || resources.option('SeizeDeliveryJobsCommissionSource'))) values.SeizeDeliveryJobsCommissionSource = select(account.deliveryCommission)
+    } else if (name === collectTask && routes && resources) writeCollect(task, routes, groups, resources, account.collectMode !== undefined)
+    else if (name === 'ProtocolSpace') {
+      // Without a strategy each filled field still overrides its own key and the instance keeps its mode.
+      if (strategy === 'Inventory' || (!strategy && inventorySet)) {
+        if (!resources) throw new Error('无法读取 MaaEnd 的 interface.json，不能写入库存计划')
+        writeInventory(task, account, resources, strategy === 'Inventory')
+      }
+      if (strategy === 'MAS' || (!strategy && sanitySet)) writeSanity(task, account, resources, strategy === 'MAS')
+    } else if (name === 'AutoEssence' && essenceFixed) writeEssence(task, account, resources)
+  }
+  // With the standalone task gone (or absent) the switch only works through the sanity tasks' own option.
+  const standalone = tasks.some(task => task.taskName === 'AutoUseSpMedication')
+  if (useMedication !== undefined && sanityRunning && !medicationWritten && !standalone) {
+    notes.push('当前 MaaEnd 的协议空间与基质刷取任务没有应急理智加强剂选项，「应急理智加强剂」开关未生效')
   }
   return enabledNow
 }
@@ -255,7 +314,7 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
 function applyGame(tasks: Task[], ctx: OverlayContext, controller: string, notes: string[]) {
   const { game, resources, account } = ctx
   const launch = tasks.find(task => task.taskName === `${pretaskPrefix}${launchPretask}`)
-  const wantsLaunchOptions = game.setResolution || game.autoHdr !== 'Unchanged' || (account.quickConfig && !!account.server)
+  const wantsLaunchOptions = game.setResolution || game.autoHdr !== 'Unchanged' || !!account.server
   if (wantsLaunchOptions) {
     if (!launch) notes.push('实例里没有“启动游戏”预任务，分辨率、HDR 与区服设置未生效')
     else {
@@ -266,7 +325,7 @@ function applyGame(tasks: Task[], ctx: OverlayContext, controller: string, notes
         values.LaunchGamePCGameSetting = { type: 'switch', value: true }
         if (game.autoHdr !== 'Unchanged') values.LaunchGamePCAutoHDR = { type: 'select', value: game.autoHdr }
       }
-      if (account.quickConfig && account.server && (!resources || resources.option('LaunchGamePCRegion'))) values.LaunchGamePCRegion = select(account.server)
+      if (account.server && (!resources || resources.option('LaunchGamePCRegion'))) values.LaunchGamePCRegion = select(account.server)
     }
   }
   if (game.closeMode === 'keep') {
@@ -294,10 +353,7 @@ function applyGame(tasks: Task[], ctx: OverlayContext, controller: string, notes
 
 /** Works out which keys of one MXU instance file this run overrides. The host restores them after the run. */
 export function overlayConfig(raw: string, ctx: OverlayContext): OverlayResult {
-  const { game, account } = ctx
-  const none = { leaves: [], notes: [], enabled: [], disabled: [], dailyOnce: new Set<string>() }
-  const wantsGame = game.setResolution || game.autoHdr !== 'Unchanged' || game.closeMode !== 'native' || game.saveLogBundle
-  if (!account.quickConfig && !wantsGame) return none
+  const { game } = ctx
   const config = object(JSON.parse(raw.replace(/^\uFEFF/u, '')))
   const index = Array.isArray(config?.instances) ? config.instances.findIndex(item => object(item)?.name === ctx.instance) : -1
   const instance = index >= 0 ? object((config!.instances as unknown[])[index]) : undefined
@@ -309,7 +365,7 @@ export function overlayConfig(raw: string, ctx: OverlayContext): OverlayResult {
   const originallyEnabled = new Set(tasks.filter(task => task.enabled).map(task => String(task.taskName)))
   const notes: string[] = []
   const dailyOnce = new Set<string>()
-  if (account.quickConfig) applyQuick(tasks, ctx, controller, notes, dailyOnce)
+  applyQuick(tasks, ctx, controller, notes, dailyOnce)
   applyGame(tasks, ctx, controller, notes)
   const leaves: [KeyPath, unknown][] = []
   if (JSON.stringify(tasks) !== before) leaves.push([['instances', index, 'tasks'], tasks])

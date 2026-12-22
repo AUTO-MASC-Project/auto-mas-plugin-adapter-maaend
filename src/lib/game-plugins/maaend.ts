@@ -275,7 +275,7 @@ async function maaEndIdle(files: string[]): Promise<true | string> {
 
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
-  description: '运行已在 MaaEnd 中建好的原生实例。游戏、控制器、账号与任务沿用对应实例的设置。选择模拟器时 MASC 只负责启动并占用该设备，MaaEnd 仍按实例自己的设备设置连接，两者须指向同一设备；选择桌面游戏时游戏由 MaaEnd 按自身配置的路径启动，游戏配置应指向同一个游戏，仅用于互斥和结束后的关闭。',
+  description: '运行已在 MaaEnd 中建好的原生实例。所选实例是模板：账号里填写的任务开关、区服与任务选项在运行时逐项覆盖实例，留空的项沿用实例，结束后还原；游戏、控制器与登录账号沿用实例的设置。选择模拟器时 MASC 只负责启动并占用该设备，MaaEnd 仍按实例自己的设备设置连接，两者须指向同一设备；选择桌面游戏时游戏由 MaaEnd 按自身配置的路径启动，游戏配置应指向同一个游戏，仅用于互斥和结束后的关闭。',
   scriptFields: [{ key: 'instance', label: '默认 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'installationId', required: true }, ...gameScriptFields],
   scriptSections,
   accountFields: [{ key: 'instance', label: 'MaaEnd 实例覆盖（可选）', level: 3, kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }, ...quickAccountFields, ...noticeAccountFields],

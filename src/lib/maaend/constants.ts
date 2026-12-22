@@ -2,7 +2,7 @@
 import { serverClock, type GameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 
 
-export type TaskToggle = { name: string; label: string; default: boolean; group: string }
+export type TaskToggle = { name: string; label: string; group: string }
 
 const groups: { label: string; tasks: [string, string][] }[] = [
   { label: '理智作战', tasks: [['ProtocolSpace', '协议空间（库存保持）'], ['AutoEssence', '基质刷取'], ['AutoUseSpMedication', '应急理智加强剂']] },
@@ -14,13 +14,11 @@ const groups: { label: string; tasks: [string, string][] }[] = [
   { label: '数据统计', tasks: [['PullCountCalculator', '抽数计算']] },
 ]
 
-const offByDefault = new Set(['AutoEssence', 'PullCountCalculator'])
-
 /** Tasks the original lets users switch on and off, in the original's order. SeizeDeliveryJobs and AutoCollect follow. */
 export const taskToggles: TaskToggle[] = [
-  ...groups.flatMap(group => group.tasks.map(([name, label]) => ({ name, label, default: !offByDefault.has(name), group: group.label }))),
-  { name: 'SeizeDeliveryJobs', label: '抢委托送货', default: true, group: '送货' },
-  { name: 'AutoCollect', label: '自动采集', default: true, group: '采集' },
+  ...groups.flatMap(group => group.tasks.map(([name, label]) => ({ name, label, group: group.label }))),
+  { name: 'SeizeDeliveryJobs', label: '抢委托送货', group: '送货' },
+  { name: 'AutoCollect', label: '自动采集', group: '采集' },
 ]
 
 export const deliveryTask = 'SeizeDeliveryJobs'
@@ -44,7 +42,7 @@ export const crisisDrillFallback = [
 export const rewardsSets = [{ value: 'RewardsSetA', label: '奖励组 A' }, { value: 'RewardsSetB', label: '奖励组 B' }]
 export const essenceMenus = [{ value: 'Random', label: '随机' }, { value: 'Location', label: '指定地点' }, { value: 'Target', label: '目标武器' }]
 export const sanityStrategies = [
-  { value: 'Inventory', label: '库存保持（按库存目标）' }, { value: 'MAS', label: '指定任务' }, { value: 'Native', label: '沿用 MaaEnd 实例设置' },
+  { value: 'Inventory', label: '库存保持（按库存目标）' }, { value: 'MAS', label: '指定任务' },
 ]
 export const collectModes = [{ value: 'Distributed', label: '分散（三日轮换）' }, { value: 'Concentrated', label: '集中（三日一次）' }]
 export const commissionSources = [{ value: 'Unlimited', label: '不限' }, { value: 'WulingCity', label: '武陵城' }, { value: 'TestArea', label: '测试区' }]
