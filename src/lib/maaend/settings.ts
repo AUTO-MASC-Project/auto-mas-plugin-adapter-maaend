@@ -38,11 +38,11 @@ export const scriptSections: FormSection[] = [
 ]
 
 export const accountSections: FormSection[] = [
-  { title: quickSection, description: '开启后运行前改写实例的任务勾选与选项，结束后还原。' },
-  { title: sanitySection, description: '协议空间的刷取策略。' },
-  { title: essenceSection, description: '基质刷取的模式和目标。' },
-  { title: routineSection, description: '自动采集路线和抢委托送货。' },
-  { title: noticeSection, description: '随运行结果带回的统计和任务状态。', collapsed: true },
+  { title: quickSection, level: 2, description: '开启后运行前改写实例的任务勾选与选项，结束后还原。' },
+  { title: sanitySection, level: 2, description: '协议空间的刷取策略。' },
+  { title: essenceSection, level: 2, description: '基质刷取的模式和目标。' },
+  { title: routineSection, level: 2, description: '自动采集路线和抢委托送货。' },
+  { title: noticeSection, level: 2, description: '随运行结果带回的统计和任务状态。', collapsed: true },
 ]
 
 /** Script level: what the original keeps in Game.* and Run.* that MASC can still honour on a native MXU instance. */
