@@ -283,7 +283,7 @@ export const maaend: AdapterSpec = {
   runDefaults: { attempts: 3, idleMinutes: 10 },
   isolation: { mode: 'managed', idle: maaEndIdle },
   installation: { kinds: [maaEndKind], required: true },
-  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }] },
+  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }], desktopSession: true },
   exceptions: [{
     kind: 'isolation.tool-state',
     summary: '开启「失败时保存日志包」后，运行期间临时打开 MaaEnd 的「启动时清理日志」，MaaEnd 启动时会清掉此前的日志；上次打包失败时改为关闭，保留未保存的日志。运行结束后该开关恢复原值。',
