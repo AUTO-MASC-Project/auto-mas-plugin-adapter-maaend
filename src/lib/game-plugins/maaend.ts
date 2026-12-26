@@ -8,7 +8,7 @@ import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { releaseUpdater, type InstallationProvider, type InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import { compareMirrorVersions, hostMirrorPlatform } from '@auto-mas/plugin-sdk/server/mirrorchyan'
-import { assertWindowsProgramIdle, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
+import { assertWindowsProgramIdle, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '@auto-mas/plugin-sdk/server/native-program'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
 import { maaEndClock } from '../maaend/constants.ts'
@@ -363,7 +363,7 @@ export const maaend: AdapterSpec = {
     if (overlay.leaves.length) await managed.patch(file, overlay.leaves)
     const files = { directory: join(root, 'debug'), filenames: /^\d{4}-\d{2}-\d{2}-[1-9]\d*\.log$/u }
     let failure: unknown
-    try { await runObservedProcess({ ...script, ...launch }, options, files, report.observation, true) }
+    try { await runObservedProcess({ ...script, ...launch }, options, files, report.observation, { closeOnCompletion: true }) }
     catch (error) { failure = error ?? new Error('MaaEnd 运行失败') }
     // Restore before the log bundle, as before; the host's own restore afterwards only reports the same result.
     finally { await managed.restore() }

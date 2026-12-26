@@ -1,5 +1,5 @@
 import type { AdapterTaskEvent, RunResult } from '@auto-mas/plugin-sdk/server/run-lifecycle'
-import type { NativeObservation } from '../../shared/game-plugins/native.ts'
+import type { NativeObservation } from '@auto-mas/plugin-sdk/server/native-program'
 import { normalizeName } from './resources.ts'
 
 /** What the run needs to know besides the log: names to map, and which details the account wants back. */
