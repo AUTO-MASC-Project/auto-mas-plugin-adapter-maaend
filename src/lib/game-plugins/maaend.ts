@@ -6,7 +6,7 @@ import { gameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import { loadProject } from '../../shared/maa/project.ts'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import type { InstallationProvider, InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
+import { releaseUpdater, type InstallationProvider, type InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import { compareMirrorVersions, hostMirrorPlatform } from '@auto-mas/plugin-sdk/server/mirrorchyan'
 import { assertWindowsProgramIdle, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
@@ -37,24 +37,26 @@ export const maaEndProvider: InstallationProvider = {
     const project = await loadProject(join(path, 'interface.json'), { confined: true }).catch(() => undefined)
     return { version: project?.version, name: 'MaaEnd' }
   },
-  async mirrorchyan(installation) {
-    const { rid } = await interfaceMeta(installation.path)
-    return { rid: rid ?? 'MaaEnd', platform: hostMirrorPlatform() }
-  },
-  async github(installation) {
-    const slug = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/iu.exec((await interfaceMeta(installation.path)).github ?? '')?.[1]
-    return slug ? { repository: slug, asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } : undefined
-  },
-  compareVersions: compareMirrorVersions,
   catalog: [{ id: 'maaend', label: 'MaaEnd', description: '终末地小助手',
     mirrorchyan: { rid: 'MaaEnd', platform: hostMirrorPlatform() },
     github: { repository: 'MaaEnd/MaaEnd', asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } }],
-  // MXU's own settings, instances and logs.
-  preserve: ['config', 'debug', 'cache'],
-  async install(installation, artifact, context) {
-    await assertWindowsProgramIdle(join(installation.path, 'MaaEnd.exe'), context.signal)
-    await context.installArchive(artifact.file, artifact.type)
-  },
+  updater: releaseUpdater({
+    async mirrorchyan(installation) {
+      const { rid } = await interfaceMeta(installation.path)
+      return { rid: rid ?? 'MaaEnd', platform: hostMirrorPlatform() }
+    },
+    async github(installation) {
+      const slug = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/iu.exec((await interfaceMeta(installation.path)).github ?? '')?.[1]
+      return slug ? { repository: slug, asset: name => /win/iu.test(name) && /x64|x86[_-]64|amd64/iu.test(name) && /\.zip$/iu.test(name) } : undefined
+    },
+    compareVersions: compareMirrorVersions,
+    // MXU's own settings, instances and logs.
+    preserve: ['config', 'debug', 'cache'],
+    async install(installation, artifact, context) {
+      await assertWindowsProgramIdle(join(installation.path, 'MaaEnd.exe'), context.signal)
+      await context.installArchive(artifact.file, artifact.type)
+    },
+  }),
 }
 
 async function interfaceMeta(root: string) {
