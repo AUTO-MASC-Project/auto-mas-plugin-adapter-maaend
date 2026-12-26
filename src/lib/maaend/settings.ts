@@ -1,12 +1,12 @@
-import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
+import type { Field, FieldOf, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import {
   closeModes, collectModes, commissionSources, displayTypes, essenceMenus, hdrModes, inventoryDefaults, operatorProgressions, pushLogModes,
   resolutions, rewardsSets, sanityStrategies, sanityTaskTypes, taskToggles, toggleKey, weaponProgressions,
 } from './constants.ts'
 
 type Choice = { value: string; label: string }
-const select = (key: string, label: string, options: Choice[], extra: Partial<Field> = {}): Field => ({ key, label, kind: 'select', options, default: options[0]?.value, ...extra })
-const sourced = (key: string, label: string, source: string, extra: Partial<Field> = {}): Field => ({ key, label, kind: 'select', source, sourceBy: 'scriptId', ...extra })
+const select = (key: string, label: string, options: Choice[], extra: Omit<FieldOf<'select'>, 'key' | 'label' | 'kind'> = {}): Field => ({ key, label, kind: 'select', options, default: options[0]?.value, ...extra })
+const sourced = (key: string, label: string, source: string, extra: Omit<FieldOf<'select'>, 'key' | 'label' | 'kind'> = {}): Field => ({ key, label, kind: 'select', source, sourceBy: 'scriptId', ...extra })
 const whole = (value: unknown, min: number, max: number, fallback: number) => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback
 const text = (value: unknown, fallback = '') => typeof value === 'string' ? value : fallback
 const flag = (value: unknown, fallback: boolean) => typeof value === 'boolean' ? value : fallback
