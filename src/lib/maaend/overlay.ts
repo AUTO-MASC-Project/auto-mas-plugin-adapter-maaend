@@ -12,6 +12,8 @@ type Task = Json & { taskName?: unknown; enabled?: unknown; optionValues?: Json 
 export type OverlayContext = {
   instance: string
   game: GameSettings
+  /** `Launcher.exe` of the selected pc game, which MaaEnd starts the game through. */
+  launcher?: string
   account: AccountSettings
   resources?: Resources
   /** The game day of this run. */
@@ -314,11 +316,17 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
 function applyGame(tasks: Task[], ctx: OverlayContext, controller: string, notes: string[]) {
   const { game, resources, account } = ctx
   const launch = tasks.find(task => task.taskName === `${pretaskPrefix}${launchPretask}`)
-  const wantsLaunchOptions = game.setResolution || game.autoHdr !== 'Unchanged' || !!account.server
+  const launcher = ctx.launcher && (!resources || resources.option('LaunchGamePCLauncherExe')) ? ctx.launcher : undefined
+  if (ctx.launcher && !launcher) notes.push('当前 MaaEnd 不支持指定启动器路径，沿用 MaaEnd 自己的设置')
+  const wantsLaunchOptions = !!launcher || game.setResolution || game.autoHdr !== 'Unchanged' || !!account.server
   if (wantsLaunchOptions) {
-    if (!launch) notes.push('实例里没有“启动游戏”预任务，分辨率、HDR 与区服设置未生效')
+    if (!launch) notes.push('实例里没有“启动游戏”预任务，启动器路径、分辨率、HDR 与区服设置未生效')
     else {
       const values = options(launch)
+      if (launcher) {
+        values.LaunchGamePCLauncherPath = select('Manual')
+        values.LaunchGamePCLauncherExe = { type: 'input', values: { LauncherExe: launcher } }
+      }
       const apply = game.setResolution || game.autoHdr !== 'Unchanged'
       if (apply) {
         if (game.autoHdr !== 'Unchanged' && resources && !resources.option('LaunchGamePCAutoHDR')) throw new Error('当前 MaaEnd 不支持自动 HDR 设置，请更新 MaaEnd')

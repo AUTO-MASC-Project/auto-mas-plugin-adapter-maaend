@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { gameDay } from '@auto-mas/plugin-sdk/server/game-clock'
 import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import { loadProject } from '../../shared/maa/project.ts'
+import type { RunOptions } from '@auto-mas/plugin-sdk/server/run-lifecycle'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { releaseUpdater, type InstallationProvider, type InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import { compareMirrorVersions, hostMirrorPlatform } from '@auto-mas/plugin-sdk/server/mirrorchyan'
-import { assertWindowsProgramIdle, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '@auto-mas/plugin-sdk/server/native-program'
+import { assertWindowsProgramIdle, closeRunningPrograms, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '@auto-mas/plugin-sdk/server/native-program'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
 import { maaEndClock } from '../maaend/constants.ts'
@@ -275,6 +276,16 @@ async function maaEndIdle(files: string[]): Promise<true | string> {
   return true
 }
 
+/** MaaEnd starts the game through its launcher only, by the full path of `Launcher.exe`. */
+function gameLauncher({ target, log }: RunOptions) {
+  if (target?.kind !== 'pc') return undefined
+  const { executable = '' } = target.game
+  const launcher = isAbsolute(executable) && /[\\/]launcher\.exe$/iu.test(executable) ? executable : undefined
+  if (!launcher) log('所选游戏配置的启动程序不是 Launcher.exe，沿用 MaaEnd 自己的启动器设置')
+  if (target.game.args.length) log('MaaEnd 不接收游戏启动参数，游戏配置中的参数未使用')
+  return launcher
+}
+
 export const maaend: AdapterSpec = {
   id: 'maaend', title: '明日方舟：终末地 · MaaEnd', group: '游戏专项', supports: windowsOnly,
   description: '运行已在 MaaEnd 中建好的原生实例。所选实例是模板：账号里填写的任务开关、区服与任务选项在运行时逐项覆盖实例，留空的项沿用实例，结束后还原；游戏、控制器与登录账号沿用实例的设置。选择模拟器时 MASC 只负责启动并占用该设备，MaaEnd 仍按实例自己的设备设置连接，两者须指向同一设备；选择桌面游戏时游戏由 MaaEnd 按自身配置的路径启动，游戏配置应指向同一个游戏，仅用于互斥和结束后的关闭。',
@@ -285,7 +296,7 @@ export const maaend: AdapterSpec = {
   runDefaults: { attempts: 3, idleMinutes: 10 },
   isolation: { mode: 'managed', idle: maaEndIdle },
   installation: { kinds: [maaEndKind], required: true },
-  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }], desktopSession: true },
+  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc', launch: 'script' }, { kind: 'other' }], games: ['endfield'], desktopSession: true },
   exceptions: [{
     kind: 'isolation.tool-state',
     summary: '开启「失败时保存日志包」后，运行期间临时打开 MaaEnd 的「启动时清理日志」，MaaEnd 启动时会清掉此前的日志；上次打包失败时改为关闭，保留未保存的日志。运行结束后该开关恢复原值。',
@@ -293,7 +304,7 @@ export const maaend: AdapterSpec = {
     scope: ['mxu-MaaEnd.json#settings.autoClearLogsOnLaunch'],
   }, {
     kind: 'target.self-launch',
-    summary: 'PC 版游戏由 MaaEnd 的「启动游戏」前置任务按 MaaEnd 自己配置的路径启动，所选游戏配置只用于互斥和关闭',
+    summary: 'PC 版游戏由 MaaEnd 的「启动游戏」前置任务经启动器启动。MASC 把游戏配置中 Launcher.exe 的路径交给它，启动参数无法交接',
     reason: 'MaaEnd 的 LaunchGamePC 前置任务在启动时设置区服、HDR 和分辨率并绑定窗口，宿主直接启动会绕过这些设置',
     scope: ['pc'],
   }, {
@@ -341,7 +352,7 @@ export const maaend: AdapterSpec = {
     const config = script.adapterConfig as Input ?? {}
     const account = script.accountConfig as Input ?? {}
     const launch = await maaEndLaunch(script.installation, config, account)
-    await assertWindowsProgramIdle(launch.command, options.signal)
+    await closeRunningPrograms([launch.command], { signal: options.signal, log: options.log, executionTarget: script.executionTarget })
     const game = gameSettings(config)
     const settings = accountSettings(account)
     validateGameSettings(game)
@@ -353,7 +364,7 @@ export const maaend: AdapterSpec = {
     const resources = await loadResources(root)
     const owner = script.accountId ?? script.id
     const raw = await readFile(file, 'utf8')
-    const overlay = overlayConfig(raw, { instance: launch.instance, game, account: settings, resources, day,
+    const overlay = overlayConfig(raw, { instance: launch.instance, game, launcher: gameLauncher(options), account: settings, resources, day,
       done: await completedToday(owner, day.date), bundleFailed: bundleFailedFor(root) })
     const report = maaEndReport({
       taskNames: resources?.taskNames(), inventoryTasks: new Set(['ProtocolSpace']), colorMatchFailed: resources?.colorMatchFailed(),
