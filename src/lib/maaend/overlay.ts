@@ -78,7 +78,7 @@ function writeCollect(task: Task, routes: Record<string, string[]>, groups: Coll
   for (const region of new Set(groups.map(group => group.region).filter(Boolean))) {
     values[region] = { type: 'switch', value: groups.some(group => group.region === region && routes[group.value]?.length) }
   }
-  // MASC's rotation decides the day, so MaaEnd's own weekly schedule must not skip it.
+  // MASzuran's rotation decides the day, so MaaEnd's own weekly schedule must not skip it.
   const schedule = rotated ? resources.cases('AutoCollectSchedule') : []
   if (schedule.length) values.AutoCollectSchedule = { type: 'checkbox', caseNames: schedule.map(item => item.value) }
 }
@@ -264,7 +264,7 @@ function applyQuick(tasks: Task[], ctx: OverlayContext, controller: string, note
     const name = String(task.taskName)
     if (name.startsWith('__MXU_') || name === closeTask || removed.has(name)) continue
     let enabled = !!task.enabled
-    // Whether MASC decided this task's state; only then is the controller's record brought in line.
+    // Whether MASzuran decided this task's state; only then is the controller's record brought in line.
     let decided = account.toggles[name] !== undefined
     if (sanityTasksSet.has(name)) {
       const native = name === 'ProtocolSpace' ? !strategy && !essenceDay : !essenceForced

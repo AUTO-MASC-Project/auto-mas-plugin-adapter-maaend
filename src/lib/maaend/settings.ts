@@ -45,7 +45,7 @@ export const accountSections: FormSection[] = [
   { title: noticeSection, level: 2, description: '随运行结果带回的统计和任务状态。', collapsed: true },
 ]
 
-/** Script level: what the original keeps in Game.* and Run.* that MASC can still honour on a native MXU instance. */
+/** Script level: what the original keeps in Game.* and Run.* that MASzuran can still honour on a native MXU instance. */
 export const gameScriptFields: Field[] = [
   ...grouped(launchSection, [
     select('closeMode', '游戏关闭方式', closeModes, { hint: '“沿用”时由实例的“关闭游戏”任务决定；选择关闭或保留会临时改写实例任务列表，运行后还原。' }),
@@ -92,7 +92,7 @@ export const quickAccountFields: Field[] = [
     override(plannable(sourced('obtainClaim', '库存任务领取方式', 'maaend.opt.claim', { visibleWhen: notByCount }))),
   ]),
   ...grouped(essenceSection, [
-    override(plannable(select('essenceMode', '基质刷取配置', essenceModes, { hint: '“固定”时由 MASC 安排基质刷取任务，实例中没有该任务时自动补上。' }))),
+    override(plannable(select('essenceMode', '基质刷取配置', essenceModes, { hint: '“固定”时由 MASzuran 安排基质刷取任务，实例中没有该任务时自动补上。' }))),
     override(plannable(select('essenceMenu', '基质刷取模式', essenceOrder))),
     override(plannable(sourced('essenceLocation', '基质刷取地点', 'maaend.opt.locations', { visibleWhen: otherMenu('Location') }))),
     override(plannable({ key: 'essenceWeapons', label: '基质目标武器', kind: 'multiselect', source: 'maaend.opt.weapons', sourceBy: 'scriptId', visibleWhen: otherMenu('Target') })),
