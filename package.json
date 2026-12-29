@@ -30,7 +30,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran maaend Cordis component",
+  "description": "MASuzuran maaend Cordis component",
   "mas": {
     "hidden": false,
     "category": "adapter",
