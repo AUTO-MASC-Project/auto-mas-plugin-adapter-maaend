@@ -1,5 +1,5 @@
 import { adapterFeature } from '@auto-mas/plugin-sdk/server/adapters'
-import { field, runner, text, ui, type FeatureRuntime } from '@auto-mas/plugin-sdk/server/features'
+import { text, ui, type FeatureRuntime } from '@auto-mas/plugin-sdk/server/features'
 import { maaEndKind, maaEndNativeConfiguration, maaEndNativePlan, maaEndProgram, maaEndProvider, maaend, updateMaaEndTask } from './lib/game-plugins/maaend.ts'
 import type { Environment } from '@auto-mas/plugin-sdk/server/environment'
 import { openNativeEditor } from '@auto-mas/plugin-sdk/server/native-program'
@@ -21,7 +21,16 @@ export default function createFeature({ dataDir }: FeatureRuntime) {
     registerNativeConfiguration(ctx, dataDir, maaend.id, maaEndNativeConfiguration, updateMaaEndTask)
     ctx.inject(['mas.environment'], scope => {
       const environment = scope.get('mas.environment') as Environment
-      scope.effect(() => environment.installations.register(maaEndKind, maaEndProvider))
+      scope.effect(() => environment.installations.register(maaEndKind, { ...maaEndProvider, actions: [
+        { id: 'open', label: '打开 MaaEnd', async run(installation, context) {
+          const { command, installRoot } = await maaEndProgram(installation)
+          // The program stays reserved while its window is open.
+          const release = context.hold()
+          try { await openNativeEditor(command, installRoot, release) }
+          catch (error) { release(); throw error }
+          return '已在后端主机打开 MaaEnd'
+        } },
+      ] }))
     })
     ctx.inject(['mas.ui', 'mas.scripts'], scope => {
       const scripts = scope.get('mas.scripts') as ScriptManager
@@ -35,15 +44,5 @@ export default function createFeature({ dataDir }: FeatureRuntime) {
         },
       })
     })
-    ctx.inject(['mas.ui', 'mas.runner'], scope => ui(scope).panel(scope, maaend.id, [
-      { type: 'form', title: 'MaaEnd 原生配置', action: 'maaend.open', result: true, submitLabel: '打开 MaaEnd',
-        fields: [field('path', 'MaaEnd 安装目录', { required: true, kind: 'hostpath', directory: true })] },
-    ], {}, { async 'maaend.open'(input) {
-      const { command, installRoot } = await maaEndProgram({ path: text(input, 'path', 'MaaEnd 安装目录') })
-      const release = runner(scope).claimInstallation(installRoot)
-      try { await openNativeEditor(command, installRoot, release) }
-      catch (error) { release(); throw error }
-      return { message: '已在后端主机打开 MaaEnd' }
-    } }))
   } })
 }
