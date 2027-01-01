@@ -11,6 +11,7 @@ import { releaseUpdater, type InstallationProvider, type InstallationSnapshot } 
 import { compareMirrorVersions, hostMirrorPlatform } from '@auto-mas/plugin-sdk/server/mirrorchyan'
 import { assertWindowsProgramIdle, closeRunningPrograms, existingPath, runObservedProcess, windowsOnly, type NativeObservation } from '@auto-mas/plugin-sdk/server/native-program'
 import { nativeConfigurationComponents, readNativeConfigurationFile } from '@auto-mas/plugin-sdk/server/native-config'
+import { errorText, runLogger, type RunLogger } from '@auto-mas/plugin-sdk/server/logging'
 import { gameScriptFields, quickAccountFields, noticeAccountFields, scriptSections, accountSections, gameSettings, accountSettings, validateAccountSettings, validateGameSettings } from '../maaend/settings.ts'
 import { maaEndClock } from '../maaend/constants.ts'
 import { maaEndFromLegacy, maaEndPlanFromLegacy } from '../maaend/legacy.ts'
@@ -277,12 +278,12 @@ async function maaEndIdle(files: string[]): Promise<true | string> {
 }
 
 /** MaaEnd starts the game through its launcher only, by the full path of `Launcher.exe`. */
-function gameLauncher({ target, log }: RunOptions) {
+function gameLauncher({ target }: RunOptions, logger: RunLogger) {
   if (target?.kind !== 'pc') return undefined
   const { executable = '' } = target.game
   const launcher = isAbsolute(executable) && /[\\/]launcher\.exe$/iu.test(executable) ? executable : undefined
-  if (!launcher) log('所选游戏配置的启动程序不是 Launcher.exe，沿用 MaaEnd 自己的启动器设置')
-  if (target.game.args.length) log('MaaEnd 不接收游戏启动参数，游戏配置中的参数未使用')
+  if (!launcher) logger.warn('所选游戏配置的启动程序不是 Launcher.exe，沿用 MaaEnd 自己的启动器设置')
+  if (target.game.args.length) logger.warn('MaaEnd 不接收游戏启动参数，游戏配置中的参数未使用')
   return launcher
 }
 
@@ -352,7 +353,8 @@ export const maaend: AdapterSpec = {
     const config = script.adapterConfig as Input ?? {}
     const account = script.accountConfig as Input ?? {}
     const launch = await maaEndLaunch(script.installation, config, account)
-    await closeRunningPrograms([launch.command], { signal: options.signal, log: options.log, executionTarget: script.executionTarget })
+    const logger = runLogger(options)
+    await closeRunningPrograms([launch.command], { signal: options.signal, logger, executionTarget: script.executionTarget })
     const game = gameSettings(config)
     const settings = accountSettings(account)
     validateGameSettings(game)
@@ -364,14 +366,15 @@ export const maaend: AdapterSpec = {
     const resources = await loadResources(root)
     const owner = script.accountId ?? script.id
     const raw = await readFile(file, 'utf8')
-    const overlay = overlayConfig(raw, { instance: launch.instance, game, launcher: gameLauncher(options), account: settings, resources, day,
+    const overlay = overlayConfig(raw, { instance: launch.instance, game, launcher: gameLauncher(options, logger), account: settings, resources, day,
       done: await completedToday(owner, day.date), bundleFailed: bundleFailedFor(root) })
     const report = maaEndReport({
       taskNames: resources?.taskNames(), inventoryTasks: new Set(['ProtocolSpace']), colorMatchFailed: resources?.colorMatchFailed(),
       inventory: settings.notifyInventory, statistics: settings.notifyStatistics, pushLogMode: settings.pushLogMode, notes: overlay.notes, task: options.task,
     })
-    for (const note of overlay.notes) options.log(`运行前调整：${note}`)
+    for (const note of overlay.notes) logger.info(`运行前调整：${note}`)
     if (overlay.leaves.length) await managed.patch(file, overlay.leaves)
+    logger.debug(`实例：${launch.instance}，临时覆盖 ${overlay.leaves.length} 项配置`)
     const files = { directory: join(root, 'debug'), filenames: /^\d{4}-\d{2}-\d{2}-[1-9]\d*\.log$/u }
     let failure: unknown
     try { await runObservedProcess({ ...script, ...launch }, options, files, report.observation, { closeOnCompletion: true }) }
@@ -383,8 +386,8 @@ export const maaend: AdapterSpec = {
       try {
         const name = await saveLogBundle(root, game.logBundlePath || join(runtime.dataDir ?? root, 'debug', 'maaend'), now)
         noteBundle(root, true)
-        if (name) options.log(`已保存失败日志包：${name}`)
-      } catch (error) { noteBundle(root, false); options.log(`保存日志包失败：${error instanceof Error ? error.message : String(error)}`) }
+        if (name) logger.info(`已保存失败日志包：${name}`)
+      } catch (error) { noteBundle(root, false); logger.warn(`保存日志包失败：${errorText(error)}`) }
     }
     if (!options.signal.aborted || !failure) options.result?.(report.result(failure))
     if (failure) throw failure
